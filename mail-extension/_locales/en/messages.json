@@ -46,5 +46,28 @@
   "deleteEmail": { "message": "Delete message" },
   "deleteConfirm": { "message": "Are you sure you want to delete this message?" },
   "deletedSuccessfully": { "message": "Message deleted" },
-  "deleteScopeUnavailable": { "message": "This device does not have permission to delete messages" }
+  "deleteScopeUnavailable": { "message": "This device does not have permission to delete messages" },
+  "selectAll": { "message": "Select all" },
+  "selectEmail": { "message": "Select message" },
+  "selectedCount": {
+    "message": "$COUNT$ selected",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deleteSelected": { "message": "Delete selected" },
+  "deleteSelectedConfirm": {
+    "message": "Delete the $COUNT$ selected messages?",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deletedSelectedSuccessfully": {
+    "message": "Deleted $COUNT$ messages",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deleteSelectedPartial": {
+    "message": "Deleted $DELETED$ of $TOTAL$ messages.",
+    "placeholders": {
+      "deleted": { "content": "$1" },
+      "total": { "content": "$2" }
+    }
+  },
+  "deleteSelectedFailed": { "message": "The selected messages could not be deleted." }
 }

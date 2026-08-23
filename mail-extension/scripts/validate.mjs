@@ -27,7 +27,15 @@ for (const locale of locales) {
   }
 }
 
-const sourceFiles = ['manifest.json', 'src/background.js', 'src/window.js', 'src/api.js', 'src/popup/popup.js', 'src/popup/popup.html'];
+const sourceFiles = [
+  'manifest.json',
+  'src/background.js',
+  'src/window.js',
+  'src/api.js',
+  'src/popup/popup.js',
+  'src/popup/mail-selection.js',
+  'src/popup/popup.html'
+];
 const usedLocaleKeys = new Set();
 for (const path of sourceFiles) {
   const source = await readFile(resolve(root, path), 'utf8');

@@ -51,6 +51,14 @@
           <select id="account-select" aria-label="Mailbox"></select>
           <button id="open-web" class="secondary" type="button" data-i18n="openWeb">開啟網頁版</button>
         </div>
+        <div id="selection-toolbar" class="selection-toolbar hidden">
+          <label class="selection-toggle">
+            <input id="select-all" type="checkbox">
+            <span data-i18n="selectAll">全選</span>
+          </label>
+          <span id="selection-count" class="selection-count">已選 0 封</span>
+          <button id="delete-selected" class="danger compact-danger" type="button" disabled data-i18n="deleteSelected">刪除選取</button>
+        </div>
         <div id="mail-list" class="mail-list"></div>
         <div id="mail-empty" class="empty hidden" data-i18n="noMail">目前沒有郵件</div>
       </section>
