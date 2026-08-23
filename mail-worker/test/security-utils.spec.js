@@ -6,16 +6,46 @@ import { buildContentSecurityPolicy, createContentSecurityPolicyNonce } from '..
 
 describe('security utilities', () => {
 	it('removes executable email markup and preserves safe content', () => {
-		const html = `<div style="background:url(javascript:alert(1))" onclick="alert(1)">
+		const html = `<div style="color: #333; background:url(javascript:alert(1)); width: expression(alert(1))" onclick="alert(1)">
 			<script>alert(1)</script><svg onload="alert(1)"></svg>
 			<a href="javascript:alert(1)">bad</a><a href="https://example.com/a">safe</a>
 			<img src="{{domain}}attachments/abc.png" onerror="alert(1)">
 		</div>`;
 		const sanitized = sanitizeEmailHtml(html);
-		expect(sanitized).not.toMatch(/script|svg|onclick|onerror|javascript|style=/i);
+		expect(sanitized).not.toMatch(/script|svg|onclick|onerror|javascript|expression|background\s*:/i);
+		expect(sanitized).toContain('style="color: #333"');
 		expect(sanitized).toContain('https://example.com/a');
 		expect(sanitized).toContain('{{domain}}attachments/abc.png');
 		expect(sanitized).toContain('rel="noopener noreferrer nofollow"');
+	});
+
+	it('preserves standard HTML email presentation without allowing active CSS', () => {
+		const html = `<style>
+			.preheader { display: none; max-height: 0; overflow: hidden; }
+			@media (max-width: 620px) { .email-shell { width: 100% !important; } }
+		</style>
+		<div class="preheader" style="display:none;max-height:0;overflow:hidden">Preview text</div>
+		<table role="presentation" width="100%" bgcolor="#ffffff" cellspacing="0" cellpadding="0">
+			<tr><td align="center">
+				<table class="email-shell" role="presentation" width="600" style="width:600px;max-width:100%;margin:0 auto;border-collapse:collapse;background-image:url(https://example.com/hero.png)">
+					<tr><td style="padding:24px;border:1px solid #ddd;border-radius:8px;text-align:center">
+						<a href="https://example.com/task" style="display:inline-block;background:#e44332;color:#fff;padding:12px 20px;text-decoration:none">View task</a>
+					</td></tr>
+				</table>
+			</td></tr>
+		</table>`;
+
+		const sanitized = sanitizeEmailHtml(html);
+		expect(sanitized).toContain('class="preheader"');
+		expect(sanitized).toContain('display: none');
+		expect(sanitized).toContain('@media (max-width: 620px)');
+		expect(sanitized).toContain('width: 600px');
+		expect(sanitized).toContain('border-radius: 8px');
+		expect(sanitized).toContain('background: #e44332');
+		expect(sanitized).toContain('background-image: url(https://example.com/hero.png)');
+		expect(sanitized).toContain('bgcolor="#ffffff"');
+		expect(sanitized).toContain('role="presentation"');
+		expect(sanitizeEmailHtml(sanitized)).toBe(sanitized);
 	});
 
 	it('escapes plain-text templates', () => {
