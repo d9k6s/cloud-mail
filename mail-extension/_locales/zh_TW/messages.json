@@ -46,5 +46,28 @@
   "deleteEmail": { "message": "刪除信件" },
   "deleteConfirm": { "message": "確定要刪除這封信件嗎？" },
   "deletedSuccessfully": { "message": "信件已刪除" },
-  "deleteScopeUnavailable": { "message": "此裝置沒有刪除信件權限" }
+  "deleteScopeUnavailable": { "message": "此裝置沒有刪除信件權限" },
+  "selectAll": { "message": "全選" },
+  "selectEmail": { "message": "選取信件" },
+  "selectedCount": {
+    "message": "已選 $COUNT$ 封",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deleteSelected": { "message": "刪除選取" },
+  "deleteSelectedConfirm": {
+    "message": "確定要刪除選取的 $COUNT$ 封信件嗎？",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deletedSelectedSuccessfully": {
+    "message": "已刪除 $COUNT$ 封信件",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deleteSelectedPartial": {
+    "message": "已刪除 $DELETED$／$TOTAL$ 封信件。",
+    "placeholders": {
+      "deleted": { "content": "$1" },
+      "total": { "content": "$2" }
+    }
+  },
+  "deleteSelectedFailed": { "message": "無法刪除選取的信件。" }
 }

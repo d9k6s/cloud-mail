@@ -1,10 +1,15 @@
 import { apiRequest, clearSession, getSession, login } from '../api.js';
+import { deleteSelectedEmails } from './mail-selection.js';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const t = (key, substitutions) => chrome.i18n.getMessage(key, substitutions) || key;
 let accounts = [];
 let currentEmailId = null;
+let visibleMail = [];
+let canDeleteMail = false;
+let deletingSelection = false;
+const selectedEmailIds = new Set();
 
 function localize() {
   document.documentElement.lang = chrome.i18n.getUILanguage();
@@ -46,6 +51,17 @@ function formatTime(value) {
   }).format(date);
 }
 
+function updateSelectionControls() {
+  const visibleIds = visibleMail.map(email => Number(email.emailId));
+  const selectedCount = visibleIds.filter(emailId => selectedEmailIds.has(emailId)).length;
+  const selectAll = $('#select-all');
+  selectAll.checked = visibleIds.length > 0 && selectedCount === visibleIds.length;
+  selectAll.indeterminate = selectedCount > 0 && selectedCount < visibleIds.length;
+  selectAll.disabled = deletingSelection || visibleIds.length === 0;
+  $('#selection-count').textContent = t('selectedCount', String(selectedCount));
+  $('#delete-selected').disabled = deletingSelection || selectedCount === 0;
+}
+
 async function loadAccounts() {
   accounts = await apiRequest('/extension/accounts');
   const options = accounts.map(account => {
@@ -63,10 +79,32 @@ async function loadAccounts() {
 
 function renderMailList(list) {
   const container = $('#mail-list');
-  container.replaceChildren(...[...list].reverse().map(email => {
+  visibleMail = [...list].reverse();
+  selectedEmailIds.clear();
+  container.replaceChildren(...visibleMail.map(email => {
+    const row = document.createElement('div');
+    row.className = `mail-row${email.unread === 0 ? ' unread' : ''}`;
+
+    if (canDeleteMail) {
+      const selectControl = document.createElement('label');
+      selectControl.className = 'mail-select-control';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'mail-select';
+      checkbox.setAttribute('aria-label', `${t('selectEmail')}: ${email.subject || t('noSubject')}`);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedEmailIds.add(Number(email.emailId));
+        else selectedEmailIds.delete(Number(email.emailId));
+        row.classList.toggle('selected', checkbox.checked);
+        updateSelectionControls();
+      });
+      selectControl.append(checkbox);
+      row.append(selectControl);
+    }
+
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `mail-item${email.unread === 0 ? ' unread' : ''}`;
+    button.className = 'mail-item';
     button.dataset.emailId = email.emailId;
 
     const top = document.createElement('span');
@@ -87,9 +125,11 @@ function renderMailList(list) {
     mailbox.textContent = email.accountEmail;
     button.append(top, subject, mailbox);
     button.addEventListener('click', () => openDetail(email.emailId));
-    return button;
+    row.append(button);
+    return row;
   }));
   $('#mail-empty').classList.toggle('hidden', list.length > 0);
+  updateSelectionControls();
 }
 
 async function loadMail() {
@@ -143,8 +183,10 @@ async function loadDevices() {
 
 async function initializeApp() {
   const [session, profile] = await Promise.all([getSession(), apiRequest('/extension/profile')]);
+  canDeleteMail = session.scopes.includes('mail.delete');
   $('#profile-email').textContent = profile.email;
   showView(true);
+  $('#selection-toolbar').classList.toggle('hidden', !canDeleteMail);
   await loadAccounts();
   await loadMail();
   const push = await chrome.runtime.sendMessage({ type: 'session-ready' });
@@ -152,9 +194,8 @@ async function initializeApp() {
   const canSend = session.scopes.includes('mail.send');
   $('[data-tab="compose"]').disabled = !canSend;
   $('[data-tab="compose"]').title = canSend ? '' : t('sendScopeUnavailable');
-  const canDelete = session.scopes.includes('mail.delete');
-  $('#detail-delete').disabled = !canDelete;
-  $('#detail-delete').title = canDelete ? '' : t('deleteScopeUnavailable');
+  $('#detail-delete').disabled = !canDeleteMail;
+  $('#detail-delete').title = canDeleteMail ? '' : t('deleteScopeUnavailable');
 }
 
 $('#login-form').addEventListener('submit', async event => {
@@ -197,6 +238,46 @@ $('#detail-delete').addEventListener('click', async event => {
   } finally {
     const session = await getSession();
     button.disabled = !session?.scopes.includes('mail.delete');
+  }
+});
+$('#select-all').addEventListener('change', event => {
+  const checked = event.currentTarget.checked;
+  selectedEmailIds.clear();
+  if (checked) visibleMail.forEach(email => selectedEmailIds.add(Number(email.emailId)));
+  $$('.mail-select').forEach(checkbox => {
+    checkbox.checked = checked;
+    checkbox.closest('.mail-row')?.classList.toggle('selected', checked);
+  });
+  updateSelectionControls();
+});
+$('#delete-selected').addEventListener('click', async () => {
+  const emailIds = visibleMail
+    .map(email => Number(email.emailId))
+    .filter(emailId => selectedEmailIds.has(emailId));
+  if (!emailIds.length || !confirm(t('deleteSelectedConfirm', String(emailIds.length)))) return;
+
+  deletingSelection = true;
+  $$('.mail-select').forEach(checkbox => { checkbox.disabled = true; });
+  updateSelectionControls();
+  try {
+    const result = await deleteSelectedEmails(emailIds, {
+      request: apiRequest,
+      clearNotification: emailId => chrome.notifications.clear(`mail-${emailId}`)
+    });
+    await loadMail();
+    await chrome.runtime.sendMessage({ type: 'sync-now' }).catch(() => {});
+    if (result.failures.length) {
+      const firstError = result.failures[0].error?.message || t('deleteSelectedFailed');
+      showStatus(`${t('deleteSelectedPartial', [String(result.deletedIds.length), String(emailIds.length)])} ${firstError}`, true);
+    } else {
+      showStatus(t('deletedSelectedSuccessfully', String(result.deletedIds.length)));
+    }
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    deletingSelection = false;
+    $$('.mail-select').forEach(checkbox => { checkbox.disabled = false; });
+    updateSelectionControls();
   }
 });
 $('#account-select').addEventListener('change', () => loadMail().catch(error => showStatus(error.message, true)));

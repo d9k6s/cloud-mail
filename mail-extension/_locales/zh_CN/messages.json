@@ -46,5 +46,28 @@
   "deleteEmail": { "message": "删除邮件" },
   "deleteConfirm": { "message": "确定要删除这封邮件吗？" },
   "deletedSuccessfully": { "message": "邮件已删除" },
-  "deleteScopeUnavailable": { "message": "此设备没有删除邮件权限" }
+  "deleteScopeUnavailable": { "message": "此设备没有删除邮件权限" },
+  "selectAll": { "message": "全选" },
+  "selectEmail": { "message": "选择邮件" },
+  "selectedCount": {
+    "message": "已选 $COUNT$ 封",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deleteSelected": { "message": "删除所选" },
+  "deleteSelectedConfirm": {
+    "message": "确定要删除所选的 $COUNT$ 封邮件吗？",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deletedSelectedSuccessfully": {
+    "message": "已删除 $COUNT$ 封邮件",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "deleteSelectedPartial": {
+    "message": "已删除 $DELETED$/$TOTAL$ 封邮件。",
+    "placeholders": {
+      "deleted": { "content": "$1" },
+      "total": { "content": "$2" }
+    }
+  },
+  "deleteSelectedFailed": { "message": "无法删除所选邮件。" }
 }
