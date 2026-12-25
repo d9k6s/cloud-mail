@@ -3,8 +3,6 @@ import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const extensionRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const distRoot = resolve(extensionRoot, 'dist');
-const packageRoot = resolve(distRoot, 'package');
 const runtimeEntries = ['manifest.json', '_locales', 'icons', 'src'];
 
 function validateChromeVersion(version) {
@@ -28,7 +26,9 @@ function assertWithinRoot(root, target) {
   }
 }
 
-export async function buildPackage() {
+export async function buildPackage({ test = false } = {}) {
+  const distRoot = resolve(extensionRoot, test ? 'dist/test-package' : 'dist');
+  const packageRoot = resolve(distRoot, 'package');
   const manifest = JSON.parse(await readFile(resolve(extensionRoot, 'manifest.json'), 'utf8'));
   validateChromeVersion(manifest.version);
 

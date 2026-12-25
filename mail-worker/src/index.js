@@ -10,11 +10,16 @@ import authRateLimitService from './service/auth-rate-limit-service';
 import resendService from './service/resend-service';
 import { buildContentSecurityPolicy, createContentSecurityPolicyNonce } from './security/content-security-policy';
 import { handleWsUpgrade } from './websocket/connect';
+import { handleExtensionUpgrade } from './websocket/extension';
 export { MailHub } from './websocket/hub';
 export default {
 	 async fetch(req, env, ctx) {
 
 		const url = new URL(req.url)
+
+		if (url.pathname === '/realtime/extension') {
+			return handleExtensionUpgrade(req, env);
+		}
 
 		// WebSocket：浏览器连 /realtime，转到 MailHub Durable Object
 		if (url.pathname === '/realtime') {

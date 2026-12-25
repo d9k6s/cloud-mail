@@ -1,6 +1,5 @@
-const SESSION_KEY = 'cloudMailSession';
+export const SESSION_KEY = 'cloudMailSession';
 const SYNC_KEY = 'cloudMailSync';
-let refreshPromise = null;
 
 export function normalizeServerUrl(value) {
   const url = new URL(String(value || '').trim());
@@ -23,27 +22,32 @@ export async function getSession() {
   return (await chrome.storage.local.get(SESSION_KEY))[SESSION_KEY] || null;
 }
 
-export async function setSession(session) {
-  await chrome.storage.local.set({ [SESSION_KEY]: session });
-}
-
-export async function clearSession() {
-  await chrome.storage.local.remove([SESSION_KEY, SYNC_KEY]);
-  await chrome.action.setBadgeText({ text: '' });
+export async function clearSession(deviceId) {
+  await navigator.locks.request(SESSION_KEY, async () => {
+    if ((await getSession())?.deviceId !== deviceId) return;
+    await chrome.storage.local.remove([SESSION_KEY, SYNC_KEY]);
+    await chrome.action.setBadgeText({ text: '' });
+  });
 }
 
 export async function getSyncState() {
   return (await chrome.storage.local.get(SYNC_KEY))[SYNC_KEY] || { cursor: 0, initialized: false };
 }
 
-export async function setSyncState(state) {
-  await chrome.storage.local.set({ [SYNC_KEY]: state });
+export async function setSyncState(deviceId, cursor) {
+  return navigator.locks.request(SESSION_KEY, async () => {
+    if ((await getSession())?.deviceId !== deviceId) return false;
+    await chrome.storage.local.set({ [SYNC_KEY]: { cursor, initialized: true } });
+    return true;
+  });
 }
 
 async function parseResponse(response) {
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
-    throw new Error(chrome.i18n.getMessage('invalidServerResponse'));
+    const error = new Error(chrome.i18n.getMessage('invalidServerResponse'));
+    if (!response.ok) error.httpStatus = response.status;
+    throw error;
   }
   const payload = await response.json();
   if (!response.ok || payload.code !== 200) {
@@ -94,31 +98,34 @@ export async function login({ serverUrl, email, password, deviceName, allowSend,
     scopes: data.scopes,
     user: data.user
   };
-  await setSession(session);
-  await setSyncState({ cursor: 0, initialized: false });
+  await navigator.locks.request(SESSION_KEY, () => chrome.storage.local.set({
+    [SESSION_KEY]: session,
+    [SYNC_KEY]: { cursor: 0, initialized: false }
+  }));
   return session;
 }
 
 async function refreshSession(session) {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      const data = await rawRequest(session.serverUrl, '/extension/auth/refresh', {
-        method: 'POST',
-        body: JSON.stringify({ refreshToken: session.refreshToken })
-      });
-      const next = {
-        ...session,
-        accessToken: data.accessToken,
-        accessTokenExpiresAt: Date.now() + data.accessTokenExpiresIn * 1000,
-        refreshToken: data.refreshToken,
-        refreshTokenExpiresTime: data.refreshTokenExpiresTime,
-        scopes: data.scopes
-      };
-      await setSession(next);
-      return next;
-    })().finally(() => { refreshPromise = null; });
-  }
-  return refreshPromise;
+  return navigator.locks.request(SESSION_KEY, async () => {
+    const current = await getSession();
+    if (!current || current.deviceId !== session.deviceId) throw new Error(chrome.i18n.getMessage('notConnected'));
+    if (current.refreshToken !== session.refreshToken) return current;
+    const data = await rawRequest(session.serverUrl, '/extension/auth/refresh', {
+      method: 'POST',
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ refreshToken: session.refreshToken })
+    });
+    const next = {
+      ...session,
+      accessToken: data.accessToken,
+      accessTokenExpiresAt: Date.now() + data.accessTokenExpiresIn * 1000,
+      refreshToken: data.refreshToken,
+      refreshTokenExpiresTime: data.refreshTokenExpiresTime,
+      scopes: data.scopes
+    };
+    await chrome.storage.local.set({ [SESSION_KEY]: next });
+    return next;
+  });
 }
 
 export async function apiRequest(path, options = {}, canRetry = true) {

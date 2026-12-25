@@ -6,6 +6,7 @@ import extensionMailService from '../service/extension-mail-service';
 import extensionPushService from '../service/extension-push-service';
 import { EXTENSION_SCOPES } from '../utils/extension-utils';
 import { readJsonBody } from '../utils/email-input-utils';
+import { issueExtensionTicket } from '../websocket/extension';
 
 async function jsonBody(c) {
 	return readJsonBody(c, 256 * 1024);
@@ -37,6 +38,12 @@ app.delete('/extension/devices/:deviceId', async c => {
 app.get('/extension/config', async c => {
 	await extensionAuthService.authenticate(c, EXTENSION_SCOPES.NOTIFY);
 	return c.json(result.ok(extensionPushService.config(c.env)));
+});
+
+app.post('/extension/realtime-ticket', async c => {
+	const auth = await extensionAuthService.authenticate(c, EXTENSION_SCOPES.NOTIFY);
+	c.header('Cache-Control', 'no-store');
+	return c.json(result.ok(await issueExtensionTicket(c, auth)));
 });
 
 app.get('/extension/accounts', async c => {

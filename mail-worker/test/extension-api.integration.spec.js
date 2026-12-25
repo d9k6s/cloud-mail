@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import saltHashUtils from '../src/utils/crypto-utils';
 import KvConst from '../src/const/kv-const';
 import { getWsUser, hasValidWsOrigin } from '../src/websocket/auth';
+import jwtUtils from '../src/utils/jwt-utils';
 import extensionMailService from '../src/service/extension-mail-service';
 import oauthService from '../src/service/oauth-service';
 import settingService from '../src/service/setting-service';
@@ -157,6 +158,78 @@ describe('Chrome extension API', () => {
 		expect(secondRevoke.code).toBe(200);
 	});
 
+	it('binds single-use realtime tickets to an extension origin, device and personal hub', async () => {
+		const login = await api('/extension/auth/login', {
+			method: 'POST',
+			body: JSON.stringify({ email: 'extension@example.com', password: 'extension-test-password' })
+		});
+		const { accessToken, deviceId, user } = login.data;
+		const origin = `chrome-extension://${'a'.repeat(32)}`;
+		const headers = { Authorization: `Bearer ${accessToken}`, Origin: origin };
+		const issue = options => api('/extension/realtime-ticket', { method: 'POST', headers: options });
+		const connect = (ticket, source = origin, query = '') => SELF.fetch(`https://example.com/realtime/extension${query}`, {
+			headers: { Upgrade: 'websocket', Origin: source, 'Sec-WebSocket-Protocol': `cloud-mail-v1, ticket.${ticket}` }
+		});
+		expect((await issue({ Origin: origin })).code).toBe(401);
+		expect((await issue({ ...headers, Origin: 'http://example.com' })).code).toBe(403);
+		expect((await connect(accessToken)).status).toBe(401);
+		const { ticket } = (await issue(headers)).data;
+		expect((await issue({ ...headers, Authorization: `Bearer ${ticket}` })).code).toBe(401);
+		const claims = await jwtUtils.verifyToken({ env }, ticket);
+		expect(claims.exp - claims.iat).toBe(30);
+		const expired = await jwtUtils.generateToken({ env }, claims, -1);
+		expect((await connect(expired)).status).toBe(401);
+		const expiredSession = await jwtUtils.generateToken({ env }, { ...claims, expiresAt: Date.now() - 1 }, 30);
+		expect((await connect(expiredSession)).status).toBe(401);
+		const setScopes = scopes => env.db.prepare('UPDATE extension_device SET scopes = ? WHERE device_id = ?')
+			.bind(JSON.stringify(scopes), deviceId).run();
+		await setScopes(['mail.read']);
+		expect((await issue(headers)).code).toBe(403);
+		expect((await connect(ticket)).status).toBe(401);
+		await setScopes(login.data.scopes);
+		expect((await connect(ticket, `chrome-extension://${'b'.repeat(32)}`)).status).toBe(401);
+		expect((await connect(ticket, origin, '?scope=all-email')).status).toBe(403);
+		expect((await connect(ticket, 'https://example.com')).status).toBe(403);
+		const response = await connect(ticket);
+		expect(response.status).toBe(101);
+		expect(response.headers.get('Sec-WebSocket-Protocol')).toBe('cloud-mail-v1');
+		const socket = response.webSocket;
+		socket.accept();
+		expect((await connect(ticket)).status).toBe(401);
+		const received = [];
+		socket.addEventListener('message', event => { received.push(event.data); });
+		const hub = env.ws.getByName(String(user.userId));
+		await env.ws.getByName('all-email').notify({ type: 'other' });
+		await hub.notify({ type: 'new_message', emailId: 42, userId: user.userId });
+		socket.send('ping');
+		await expect.poll(() => received).toEqual(['{"type":"new_message"}', 'pong']);
+		const next = (await issue(headers)).data.ticket;
+		const closed = new Promise(resolve => socket.addEventListener('close', event => {
+			socket.close();
+			resolve(event.code);
+		}));
+		await api(`/extension/devices/${deviceId}`, { method: 'DELETE', headers });
+		expect((await connect(next)).status).toBe(401);
+		await hub.notify({ type: 'new_message' });
+		expect(await closed).toBe(4401);
+		expect(received).toHaveLength(2);
+	});
+
+	it('pages forward after an empty baseline without changing the popup snapshot', async () => {
+		const { user_id, account_id } = await env.db.prepare('SELECT user_id, account_id FROM account LIMIT 1').first();
+		const insert = env.db.prepare(`
+			INSERT INTO email (send_email, account_id, user_id, subject, type, status, unread, is_del)
+			VALUES ('mail@example.net', ?, ?, ?, 0, 0, 0, 0)
+		`);
+		await env.db.batch(['first', 'last'].map(subject => insert.bind(account_id, user_id, subject)));
+		const snapshot = await extensionMailService.sync({ env }, user_id, { cursor: 0, size: 1 });
+		const page = await extensionMailService.sync({ env }, user_id, { cursor: 0, size: 1, incremental: '1' });
+		expect(snapshot.list[0].subject).toBe('last');
+		expect(page.hasMore).toBe(true);
+		expect(page.cursor).toBeLessThan(snapshot.cursor);
+		await env.db.prepare("DELETE FROM email WHERE send_email = 'mail@example.net'").run();
+	});
+
 	it('uses an HttpOnly browser session, authorizes attachments and revokes the exact session', async () => {
 		const anonymousSession = await rawApi('/login/session');
 		expect(anonymousSession.status).toBe(200);
@@ -179,6 +252,18 @@ describe('Chrome extension API', () => {
 		expect(hasValidWsOrigin(handshake('https://example.com'), env)).toBe(true);
 		expect(hasValidWsOrigin(handshake('https://example.com:8080'), env)).toBe(false);
 		expect(hasValidWsOrigin(handshake(), env)).toBe(false);
+		expect(hasValidWsOrigin(handshake(`chrome-extension://${'a'.repeat(32)}`), env)).toBe(false);
+		const webResponse = await SELF.fetch('https://example.com/realtime', {
+			headers: { Upgrade: 'websocket', Origin: 'https://example.com', Cookie: cookie }
+		});
+		const webSocket = webResponse.webSocket;
+		webSocket.accept();
+		const webMessage = new Promise(resolve => webSocket.addEventListener('message', event => resolve(event.data)));
+		const webUser = await getWsUser(env, sessionToken);
+		const payload = { type: 'new_message', userId: webUser.userId, accountId: 2, emailId: 3 };
+		await env.ws.getByName(String(webUser.userId)).notify(payload);
+		expect(JSON.parse(await webMessage)).toEqual(payload);
+		webSocket.close();
 
 		const profile = await rawApi('/my/loginUserInfo', { headers: { Cookie: cookie } });
 		expect(profile.status).toBe(200);

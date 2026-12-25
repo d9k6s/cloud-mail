@@ -170,7 +170,10 @@ const extensionAuthService = {
 			throw new BizError('Extension scope denied', 403);
 		}
 
-		const auth = { deviceId: row.device_id, userId: row.user_id, name: row.name, scopes };
+		const auth = {
+			deviceId: row.device_id, userId: row.user_id, name: row.name, scopes,
+			expiresAt: Math.min(payload.exp * 1000, Date.parse(row.expires_time))
+		};
 		c.set('extensionAuth', auth);
 		return auth;
 	},

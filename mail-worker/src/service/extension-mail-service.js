@@ -42,12 +42,13 @@ const extensionMailService = {
 
 	async sync(c, userId, params) {
 		const cursor = positiveInteger(params?.cursor);
+		const incremental = cursor > 0 || params?.incremental === '1';
 		const accountId = positiveInteger(params?.accountId);
 		const size = Math.min(50, positiveInteger(params?.size, 30));
 		await assertAccount(c, userId, accountId);
 
 		const accountCondition = accountId ? ' AND e.account_id = ?' : '';
-		const query = cursor
+		const query = incremental
 			? `SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
 				e.unread, e.create_time AS createTime
@@ -63,7 +64,7 @@ const extensionMailService = {
 					AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 				ORDER BY e.email_id DESC LIMIT ?`;
 
-		const values = cursor
+		const values = incremental
 			? [userId, cursor, emailConst.type.RECEIVE, isDel.NORMAL, isDel.NORMAL]
 			: [userId, emailConst.type.RECEIVE, isDel.NORMAL, isDel.NORMAL];
 		if (accountId) values.push(accountId);
@@ -72,7 +73,7 @@ const extensionMailService = {
 		const { results } = await c.env.db.prepare(query).bind(...values).all();
 		const hasMore = results.length > size;
 		let list = results.slice(0, size);
-		if (!cursor) list = list.reverse();
+		if (!incremental) list = list.reverse();
 
 		const countValues = [userId, emailConst.type.RECEIVE, isDel.NORMAL, emailConst.unread.UNREAD, isDel.NORMAL];
 		if (accountId) countValues.push(accountId);

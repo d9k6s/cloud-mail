@@ -51,7 +51,7 @@ With only one domain, you can create multiple different email addresses, similar
 
 - **🔔 Email Push**: Forward received emails to Telegram bots or other email providers.
 
-- **🧩 Chrome Extension**: Browse multiple mailboxes, show unread badges, receive real-time Web Push notifications, and send messages.
+- **🧩 Chrome Extension**: Browse multiple mailboxes, show unread badges, receive Web Push notifications, and send messages. WebSocket updates and scheduled sync keep the inbox current.
 
 - **📡 Open API**: Supports batch user creation via API and multi-condition email queries
 
