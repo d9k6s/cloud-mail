@@ -23,7 +23,25 @@ const routes = [
                 }
             },
             {
-                path: '/mail',
+                path: '/sent',
+                name: 'send',
+                component: () => import('@/views/send/index.vue'),
+                meta: { title: 'sent', name: 'send', menu: true }
+            },
+            {
+                path: '/drafts',
+                name: 'draft',
+                component: () => import('@/views/draft/index.vue'),
+                meta: { title: 'drafts', name: 'draft', menu: true }
+            },
+            {
+                path: '/folders/:folderName',
+                name: 'folder',
+                component: () => import('@/views/folder/index.vue'),
+                meta: { title: 'folders', name: 'folder', menu: true }
+            },
+            {
+                path: '/:mailbox(inbox|starred|trash|sent|all-mail|folder)/messages',
                 name: 'content',
                 component: () => import('@/views/content/index.vue'),
                 meta: {
@@ -64,6 +82,10 @@ const routes = [
             },
         ]
 
+    },
+    {
+        path: '/messages',
+        redirect: '/inbox/messages'
     },
     {
         path: '/login',

@@ -1,6 +1,10 @@
 import { escapeHtml } from '../utils/html-sanitizer';
 
 export default function emailTextTemplate(text) {
+	const escapedText = text
+		.replaceAll('&', '&amp;')
+		.replaceAll('<', '&lt;')
+		.replaceAll('>', '&gt;');
 	return `<!DOCTYPE html>
 <html lang='en' >
 <head>

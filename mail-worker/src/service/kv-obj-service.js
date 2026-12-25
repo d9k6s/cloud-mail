@@ -1,3 +1,5 @@
+import { publicFileHeaders } from '../utils/att-headers';
+
 const kvObjService = {
 
 	async putObj(c, key, content, metadata) {

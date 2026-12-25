@@ -53,14 +53,14 @@ const extensionMailService = {
 				e.unread, e.create_time AS createTime
 				FROM email e JOIN account a ON a.account_id = e.account_id
 				WHERE e.user_id = ? AND e.email_id > ? AND e.type = ? AND e.is_del = ?
-					AND a.is_del = ?${accountCondition}
+					AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 				ORDER BY e.email_id ASC LIMIT ?`
 			: `SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
 				e.unread, e.create_time AS createTime
 				FROM email e JOIN account a ON a.account_id = e.account_id
 				WHERE e.user_id = ? AND e.type = ? AND e.is_del = ?
-					AND a.is_del = ?${accountCondition}
+					AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 				ORDER BY e.email_id DESC LIMIT ?`;
 
 		const values = cursor
@@ -80,7 +80,7 @@ const extensionMailService = {
 			SELECT COUNT(*) AS total
 			FROM email e JOIN account a ON a.account_id = e.account_id
 			WHERE e.user_id = ? AND e.type = ? AND e.is_del = ? AND e.unread = ?
-				AND a.is_del = ?${accountCondition}
+				AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 		`).bind(...countValues).first();
 
 		const latestCursor = list.reduce((max, item) => Math.max(max, item.emailId), cursor);
@@ -119,9 +119,9 @@ const extensionMailService = {
 		}
 
 		const deletion = await c.env.db.prepare(`
-			UPDATE email SET is_del = ?
+			UPDATE email SET is_del = ?, trash_time = CURRENT_TIMESTAMP
 			WHERE email_id = ? AND user_id = ? AND type = ? AND is_del = ?
-		`).bind(isDel.DELETE, emailId, userId, emailConst.type.RECEIVE, isDel.NORMAL).run();
+		`).bind(emailConst.TRASH, emailId, userId, emailConst.type.RECEIVE, isDel.NORMAL).run();
 		if (deletion.meta?.changes !== 1) throw new BizError('Email not found', 404);
 	},
 

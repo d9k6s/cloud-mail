@@ -1,30 +1,28 @@
 <p align="center">
     <img src="doc/demo/logo.png" width="80px" />
     <h1 align="center">Cloud Mail</h1>
-    <p align="center">基于 Cloudflare 的简约响应式邮箱服务，支持邮件发送、附件收发 🎉</p> 
+    <p align="center"><strong>基于 Cloudflare 的一站式邮箱服务平台</strong></p>
     <p align="center">
-        简体中文 | <a href="/README-en.md" style="margin-left: 5px">English </a>
-    </p>
-    <p align="center">
+        <a href="https://www.cloudflare.com/" target="_blank">
+            <img src="https://img.shields.io/badge/Cloudflare-F38020?labelColor=F38020&amp;color=F38020&amp;logo=cloudflare&amp;logoColor=white" alt="Cloudflare" />
+        </a>
+        <a href="https://github.com/maillab/cloud-mail/releases" target="_blank" >
+            <img src="https://img.shields.io/github/v/release/maillab/cloud-mail?logo=github&amp;logoColor=white" alt="releases" />
+        </a>
         <a href="https://github.com/maillab/cloud-mail/tree/main?tab=MIT-1-ov-file" target="_blank" >
             <img src="https://img.shields.io/badge/license-MIT-green" />
-        </a>    
-        <a href="https://github.com/maillab/cloud-mail/releases" target="_blank" >
-            <img src="https://img.shields.io/github/v/release/maillab/cloud-mail" alt="releases" />
         </a>  
-        <a href="https://github.com/maillab/cloud-mail/issues" >
-            <img src="https://img.shields.io/github/issues/maillab/cloud-mail" alt="issues" />
-        </a>  
-        <a href="https://github.com/maillab/cloud-mail/stargazers" target="_blank">
-            <img src="https://img.shields.io/github/stars/maillab/cloud-mail" alt="stargazers" />
-        </a>  
-        <a href="https://github.com/maillab/cloud-mail/forks" target="_blank" >
-            <img src="https://img.shields.io/github/forks/maillab/cloud-mail" alt="forks" />
-        </a>
+    </p>
+    <p align="center" >
+        <a href="https://skymail.ink">在线演示</a> · <a href="https://docs.skymail.ink">部署文档</a> ·
+        <a align="center"><a href="README-en.md">English</a> | 简体中文 | <a href="README-ja.md">日本語</a></a>
     </p>
     <p align="center">
         <a href="https://trendshift.io/repositories/20459" target="_blank" >
             <img src="https://trendshift.io/api/badge/repositories/20459" alt="trendshift" >
+        </a>
+        <a href="https://hellogithub.com/repository/1b1da1f9ae4c4175baa3d762b4e0ba41" target="_blank">
+            <img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=1b1da1f9ae4c4175baa3d762b4e0ba41" alt="HelloGitHub" />
         </a>
     </p>
 </p>
@@ -32,19 +30,13 @@
 
 ## 项目简介
 
-只需要一个域名，就可以创建多个不同的邮箱，类似各大邮箱平台，本项目支持署到 Cloudflare Workers ，降低服务器成本，搭建自己的邮箱服务
+只需要一个域名，就可以创建多个不同的邮箱，类似各大邮箱平台，本项目支持部署到 Cloudflare Workers ，降低服务器成本，搭建自己的邮箱服务
 
 ## 项目展示
 
-- [在线演示](https://skymail.ink)<br>
-- [部署文档](https://doc.skymail.ink)<br>
-
-| ![](/doc/demo/demo1.png) | ![](/doc/demo/demo2.png) |
-|-----------------------|-----------------------|
-| ![](/doc/demo/demo3.png) | ![](/doc/demo/demo4.png) |
-
-
-
+| ![](/doc/demo/demo.jpg)  | ![](/doc/demo/demo1.jpg) |
+|--------------------------|--------------------------|
+| ![](/doc/demo/demo2.jpg) | ![](/doc/demo/demo3.jpg) |
 
 ## 功能介绍
 
@@ -90,7 +82,7 @@
 
 - **UI框架**：[Element Plus](https://element-plus.org/) 
 
-- **邮件推送：** [Resend](https://resend.com/)
+- **邮件发送：** [Cloudflare Email](https://developers.cloudflare.com/email-service/) / [Resend](https://resend.com/)
 
 - **缓存**：[Cloudflare KV](https://developers.cloudflare.com/kv/)
 
@@ -101,6 +93,8 @@
 ## 安全配置
 
 部署前请先执行 `mail-worker/migrations` 中的 D1 migrations；应用会在首次读取时自动建立设置缓存，不再提供可由 HTTP 调用的初始化接口。
+
+已有实例升级前请先备份 D1，核对 `0001` 至 `0004` 的迁移记录，并在副本上验证 [0005 升级步骤](doc/github-action.md)。旧数据中仍有效的用户和邮箱下的 `is_del = 1` 将被视为回收站邮件。若曾用同一标记表示永久删除，请先核对这些记录，避免重新显示。旧邮件不补写移入时间，回收站定时清理默认关闭。
 
 若启用 Resend webhook，请在 `mail-worker` 目录执行 `pnpm wrangler secret put resend_webhook_secret`，填入 Resend webhook signing secret。未配置时 webhook 会拒绝请求，不会略过签名验证。
 
@@ -148,12 +142,6 @@ cloud-mail
 │   └── env.release				# 项目配置
 └── mail-extension				# Chrome Manifest V3 扩展
 ```
-
-## 赞助
-
-<a href="https://doc.skymail.ink/support.html" >
-<img width="170px" src="./doc/images/support.png" alt="">
-</a>
 
 ## 许可证
 

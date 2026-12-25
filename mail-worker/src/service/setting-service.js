@@ -9,37 +9,39 @@ import BizError from '../error/biz-error';
 import {t} from '../i18n/i18n'
 import verifyRecordService from './verify-record-service';
 import userContext from '../security/user-context';
+import domainUtils from '../utils/domain-uitls';
+
+const maskedFields = ['linuxdoClientSecret', 'githubClientSecret', 'googleClientSecret', 'webhookSecret'];
 
 const settingService = {
 
 	async refresh(c) {
 		const settingRow = await orm(c).select().from(setting).get();
-		if (!settingRow) {
-			throw new BizError(t('databaseNotInitialized'));
-		}
+		if (!settingRow) throw new BizError(t('databaseNotInitialized'));
 		settingRow.resendTokens = JSON.parse(settingRow.resendTokens);
-		c.set('setting', settingRow);
+		settingRow.r2Domain = '';
+		settingRow.version = constant.SETTING_VERSION;
 		await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
+		return this.load(c, settingRow);
 	},
 
 	async query(c) {
 
-		if (c.get?.('setting')) {
-			return c.get('setting')
+		const current = c.get?.('setting');
+		if (current?.version === constant.SETTING_VERSION) {
+			return current;
 		}
 
-		let settingData = await c.env.kv.get(KvConst.SETTING, { type: 'json' });
+		const setting = await c.env.kv.get(KvConst.SETTING, { type: 'json' });
 
-		if (!settingData) {
-			const settingRow = await orm(c).select().from(setting).get();
-			if (!settingRow) {
-				throw new BizError(t('databaseNotInitialized'));
-			}
-			settingRow.resendTokens = JSON.parse(settingRow.resendTokens);
-			settingData = settingRow;
-			await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
+		if (setting?.version !== constant.SETTING_VERSION) {
+			return this.refresh(c);
 		}
 
+		return this.load(c, setting);
+	},
+
+	load(c, setting) {
 		let domainList = c.env.domain;
 
 		if (typeof domainList === 'string') {
@@ -55,20 +57,9 @@ const settingService = {
 		}
 
 		domainList = domainList.map(item => '@' + item);
-		settingData.domainList = domainList;
+		setting.domainList = domainList;
 
-
-		let linuxdoSwitch = c.env.linuxdo_switch;
 		let projectLink = c.env.project_link;
-
-		if (typeof linuxdoSwitch === 'string' && linuxdoSwitch === 'true') {
-			linuxdoSwitch = true
-		} else if (linuxdoSwitch === true) {
-			linuxdoSwitch = true
-		} else {
-			linuxdoSwitch = false
-		}
-
 		if (typeof projectLink === 'string' && projectLink === 'false') {
 			projectLink = false
 		} else if (projectLink === false) {
@@ -77,32 +68,33 @@ const settingService = {
 			projectLink = true
 		}
 
-		settingData.projectLink = projectLink;
-		settingData.loginVerify ??= settingConst.loginVerify.CLOSE;
+		setting.projectLink = projectLink;
+		if (!setting.linuxdoClientId && c.env.linuxdo_client_id) {
+			setting.linuxdoClientId = c.env.linuxdo_client_id;
+			setting.linuxdoSwitch = String(c.env.linuxdo_switch) === 'true' ? 0 : 1;
+		}
+		setting.loginVerify ??= settingConst.loginVerify.CLOSE;
+		setting.loginVerifyCount ??= 1;
 
-		settingData.linuxdoClientId = c.env.linuxdo_client_id;
-		settingData.linuxdoCallbackUrl = c.env.linuxdo_callback_url;
-		settingData.linuxdoSwitch = linuxdoSwitch;
+		setting.emailPrefixFilter = setting.emailPrefixFilter.split(",").filter(Boolean);
+		setting.autoRefresh = Number(setting.autoRefresh) === 1 ? 1 : 2; // 1 关闭，2 开启
 
-		settingData.emailPrefixFilter = settingData.emailPrefixFilter.split(",").filter(Boolean);
-
-		c.set?.('setting', settingData);
-		return settingData;
+		c.set?.('setting', setting);
+		return setting;
 	},
 
-	async get(c, showSiteKey = false) {
+	async get(c) {
 
-		const [settingRow, recordList] = await Promise.all([
-			await this.query(c),
+		const [current, recordList] = await Promise.all([
+			this.query(c),
 			verifyRecordService.selectListByIP(c)
 		]);
 
-
-		if (!showSiteKey) {
-			settingRow.siteKey = settingRow.siteKey ? `${settingRow.siteKey.slice(0, 6)}******` : null;
-		}
-
+		const settingRow = { ...current, resendTokens: { ...current.resendTokens } };
 		settingRow.secretKey = settingRow.secretKey ? `${settingRow.secretKey.slice(0, 6)}******` : null;
+		for (const field of maskedFields) {
+			if (settingRow[field]) settingRow[field] = '******';
+		}
 
 		Object.keys(settingRow.resendTokens).forEach(key => {
 			settingRow.resendTokens[key] = `${settingRow.resendTokens[key].slice(0, 12)}******`;
@@ -116,6 +108,7 @@ const settingService = {
 
 		let regVerifyOpen = false
 		let addVerifyOpen = false
+		let loginVerifyOpen = false
 
 		recordList.forEach(row => {
 			if (row.type === verifyRecordType.REG) {
@@ -124,10 +117,14 @@ const settingService = {
 			if (row.type === verifyRecordType.ADD) {
 				addVerifyOpen = row.count >= settingRow.addVerifyCount
 			}
+			if (row.type === verifyRecordType.LOGIN) {
+				loginVerifyOpen = row.count >= settingRow.loginVerifyCount
+			}
 		})
 
 		settingRow.regVerifyOpen = regVerifyOpen
 		settingRow.addVerifyOpen = addVerifyOpen
+		settingRow.loginVerifyOpen = loginVerifyOpen
 
 		settingRow.storageType = await r2Service.storageType(c);
 
@@ -135,11 +132,17 @@ const settingService = {
 	},
 
 	async set(c, params) {
+		for (const field of maskedFields) {
+			if (params[field] === '******') delete params[field];
+		}
+		const days = params.trashCleanDays;
+		if (days !== undefined && (!Number.isSafeInteger(days) || days < 0 || days > 3650)) {
+			throw new BizError(t('invalidTrashCleanDays'));
+		}
 		const settingData = await this.query(c);
 		const loginVerify = params.loginVerify ?? settingData.loginVerify;
-		const siteKey = params.siteKey ?? settingData.siteKey;
-		const secretKey = params.secretKey ?? settingData.secretKey;
-		if (loginVerify === settingConst.loginVerify.OPEN && (!siteKey || !secretKey)) {
+		if (loginVerify !== settingConst.loginVerify.CLOSE &&
+			(!(params.siteKey ?? settingData.siteKey) || !(params.secretKey ?? settingData.secretKey))) {
 			throw new BizError(t('turnstileKeysRequired'));
 		}
 		let resendTokens = { ...settingData.resendTokens, ...params.resendTokens };
@@ -155,7 +158,20 @@ const settingService = {
 			params.aiCodeFilter = params.aiCodeFilter + '';
 		}
 
+		if (params.webhookUrl !== undefined) {
+			params.webhookUrl = domainUtils.toOssDomain(params.webhookUrl) || '';
+		}
+
 		params.resendTokens = JSON.stringify(resendTokens);
+
+		if (params.autoRefresh !== undefined) {
+			params.autoRefresh = Number(params.autoRefresh) === 1 ? 1 : 2;
+		}
+
+		if (params.loginVerifyCount !== undefined && (!Number.isSafeInteger(params.loginVerifyCount) || params.loginVerifyCount < 1)) {
+			params.loginVerifyCount = 1;
+		}
+
 		await orm(c).update(setting).set({ ...params }).returning().get();
 		await this.refresh(c);
 	},
@@ -215,7 +231,7 @@ const settingService = {
 
 	async websiteConfig(c) {
 
-		const settingRow = await this.get(c, true);
+		const settingRow = await this.get(c);
 		const token = await userContext.getToken(c);
 
 		return {
@@ -236,6 +252,7 @@ const settingService = {
 			regKey: settingRow.regKey,
 			regVerifyOpen: settingRow.regVerifyOpen,
 			addVerifyOpen: settingRow.addVerifyOpen,
+			loginVerifyOpen: settingRow.loginVerifyOpen,
 			noticeTitle: settingRow.noticeTitle,
 			noticeContent: settingRow.noticeContent,
 			noticeType: settingRow.noticeType,
@@ -246,8 +263,12 @@ const settingService = {
 			notice: settingRow.notice,
 			loginDomain: settingRow.loginDomain,
 			linuxdoClientId: settingRow.linuxdoClientId,
-			linuxdoCallbackUrl: settingRow.linuxdoCallbackUrl,
+			linuxdoCallbackUrl: c.env.linuxdo_callback_url,
 			linuxdoSwitch: settingRow.linuxdoSwitch,
+			githubClientId: settingRow.githubClientId,
+			githubSwitch: settingRow.githubSwitch,
+			googleClientId: settingRow.googleClientId,
+			googleSwitch: settingRow.googleSwitch,
 			minEmailPrefix: settingRow.minEmailPrefix,
 			projectLink: settingRow.projectLink
 		};

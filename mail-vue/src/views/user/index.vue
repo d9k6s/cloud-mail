@@ -45,9 +45,19 @@
           <el-table-column show-overflow-tooltip :tooltip-formatter="tableRowFormatter" :label="$t('tabEmailAddress')"
                            :min-width="emailWidth">
             <template #default="props">
-              <div style="display: flex;gap: 5px">
+              <div style="display: flex;gap: 5px;align-items: center">
                 <div class="email-row">{{ props.row.email }}</div>
-                <el-tag type="warning" v-if="props.row.username">L</el-tag>
+                <template v-if="oauthPlatform(props.row)">
+                  <el-avatar v-if="oauthPlatform(props.row).iconType === 'image'"
+                             :src="oauthPlatform(props.row).icon"
+                             :size="16"
+                             class="oauth-platform-icon"/>
+                  <Icon v-else
+                        :icon="oauthPlatform(props.row).icon"
+                        width="16"
+                        height="16"
+                        class="oauth-platform-icon"/>
+                </template>
               </div>
             </template>
           </el-table-column>
@@ -158,19 +168,21 @@
         <el-input v-model="addForm.email" type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="submit">
           <template #append>
             <div @click.stop="openSelect">
-              <el-select
-                  ref="mySelect"
-                  v-model="addForm.suffix"
-                  :placeholder="$t('select')"
-                  class="select"
-              >
-                <el-option
-                    v-for="item in domainList"
-                    :key="item"
-                    :label="item"
-                    :value="item"
-                />
-              </el-select>
+              <div inert>
+                <el-select
+                    ref="mySelect"
+                    v-model="addForm.suffix"
+                    :placeholder="$t('select')"
+                    class="select"
+                >
+                  <el-option
+                      v-for="item in domainList"
+                      :key="item"
+                      :label="item"
+                      :value="item"
+                  />
+                </el-select>
+              </div>
               <div>
                 <span>{{ addForm.suffix }}</span>
                 <Icon class="setting-icon" icon="mingcute:down-small-fill" width="20" height="20"/>
@@ -279,11 +291,11 @@
         <div>
           <span class="details-item-title">{{ $t('sendEmail') }}:</span>
           <span>{{ formatSendCount(userDetails) }}</span>
-          <el-tag style="margin-left: 10px" v-if="userDetails.sendAction.hasPerm">
+          <el-tag style="margin-left: 10px" v-if="canSend(userDetails)">
             {{ formatSendType(userDetails) }}
           </el-tag>
           <el-button size="small" style="margin-left: 10px"
-                     v-if="userDetails.sendAction.hasPerm && userDetails.sendAction.sendCount"
+                     v-if="canSend(userDetails) && userDetails.sendAction.sendCount"
                      @click="resetSendCount(userDetails)" type="primary">{{ $t('reset') }}
           </el-button>
         </div>
@@ -396,6 +408,19 @@ const {t, locale} = useI18n();
 const roleStore = useRoleStore()
 const userStore = useUserStore()
 const settingStore = useSettingStore()
+const oauthPlatformMap = {
+  google: { key: 'google', label: 'Google', icon: 'devicon:google', iconType: 'iconify' },
+  github: { key: 'github', label: 'GitHub', icon: 'codicon:github-inverted', iconType: 'iconify' },
+  linuxdo: { key: 'linuxdo', label: 'LinuxDo', icon: '/image/linuxdo.webp', iconType: 'image' },
+}
+function oauthPlatform(row) {
+  if (row?.platform && oauthPlatformMap[row.platform]) {
+    return oauthPlatformMap[row.platform]
+  }
+  // 旧数据可能只有 username、无 platform
+  if (row?.username) return oauthPlatformMap.linuxdo
+  return null
+}
 const filteredValue = ['normal', 'del']
 const filters = [{text: t('active'), value: 'normal'}, {text: t('deleted'), value: 'del'}]
 const preserveExpanded = ref(false)
@@ -682,8 +707,6 @@ const openSelect = () => {
 
 function resetAddForm() {
   addForm.email = ''
-  addForm.suffix = settingStore.domainList[0]
-  addForm.type = null
   addForm.password = ''
 }
 
@@ -745,7 +768,7 @@ function submit() {
   form.email = form.email + form.suffix
   userAdd(form).then(() => {
     addLoading.value = false
-    addForm.email = ''
+    showAdd.value = false
     ElMessage({
       message: t('addSuccessMsg'),
       type: "success",
@@ -758,16 +781,19 @@ function submit() {
 }
 
 
+function canSend(user) {
+  return user.sendAction.hasPerm && user.sendAction.sendType !== 'ban'
+}
+
 function formatSendType(user) {
   if (user.sendAction.sendType === 'day') return t('daily')
   if (user.sendAction.sendType === 'count') return t('total')
-  if (user.sendAction.sendType === 'ban') return t('sendBanned')
   if (user.sendAction.sendType === 'internal') return t('sendInternal')
 }
 
 function formatSendCount(user) {
 
-  if (!user.sendAction.hasPerm) {
+  if (!canSend(user)) {
     return t('unauthorized')
   }
 
@@ -828,7 +854,7 @@ function delUser(user) {
         type: "success",
         plain: true
       })
-      getUserList(true)
+      getUserList(false)
     })
   });
 }
@@ -845,7 +871,7 @@ function delOneUser(user) {
         type: "success",
         plain: true
       })
-      getUserList(true)
+      getUserList(false)
     })
   });
 }
@@ -991,12 +1017,12 @@ function changeTimeSort() {
 
 function numChange(num) {
   params.num = num
-  getUserList()
+  getUserList(false)
 }
 
 function sizeChange(size) {
   params.size = size
-  getUserList()
+  getUserList(false)
 }
 
 function getUserList(loading = true) {
@@ -1152,9 +1178,19 @@ function adjustWidth() {
   }
 }
 
-:deep(.linuxdo-avatar) {
-  position: relative !important;
-  top: 10px;
+.oauth-details {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+:deep(.oauth-avatar) {
+  flex-shrink: 0;
+}
+
+:deep(.oauth-platform-icon) {
+  flex-shrink: 0;
 }
 
 .account-pagination {

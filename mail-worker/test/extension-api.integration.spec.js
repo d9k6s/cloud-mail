@@ -2,9 +2,15 @@ import { env, SELF } from 'cloudflare:test';
 import { beforeAll, describe, expect, it } from 'vitest';
 import saltHashUtils from '../src/utils/crypto-utils';
 import KvConst from '../src/const/kv-const';
+import { getWsUser, hasValidWsOrigin } from '../src/websocket/auth';
+import extensionMailService from '../src/service/extension-mail-service';
+import oauthService from '../src/service/oauth-service';
+import settingService from '../src/service/setting-service';
 import extensionMigration from '../migrations/0001_extension_devices.sql?raw';
 import securityMigration from '../migrations/0002_security_hardening.sql?raw';
 import loginTurnstileMigration from '../migrations/0003_login_turnstile.sql?raw';
+import syncDeleteMigration from '../migrations/0004_sync_delete.sql?raw';
+import upstreamMigration from '../migrations/0005_upstream_dev.sql?raw';
 
 async function applySql(sql) {
 	for (const statement of sql.split(/;\s*(?:\r?\n|$)/).map(value => value.trim()).filter(Boolean)) {
@@ -30,6 +36,8 @@ describe('Chrome extension API', () => {
 		await applySql(extensionMigration);
 		await applySql(securityMigration);
 		await applySql(loginTurnstileMigration);
+		await applySql(syncDeleteMigration);
+		await applySql(upstreamMigration);
 
 		const { salt, hash } = await saltHashUtils.hashPassword('extension-test-password');
 		await env.db.prepare(`
@@ -96,6 +104,9 @@ describe('Chrome extension API', () => {
 			headers: authorization
 		});
 		expect(deleted.code).toBe(200);
+		const trash = await env.db.prepare('SELECT is_del, trash_time FROM email WHERE email_id = ?').bind(emailId).first();
+		expect(trash.is_del).toBe(2);
+		expect(trash.trash_time).toBeTruthy();
 
 		const syncAfterDelete = await api('/extension/sync?cursor=0&size=30', { headers: authorization });
 		expect(syncAfterDelete.data.list).toHaveLength(0);
@@ -162,6 +173,12 @@ describe('Chrome extension API', () => {
 		expect(setCookie).toContain('HttpOnly');
 		expect(setCookie).toContain('SameSite=Strict');
 		const cookie = setCookie.split(';')[0];
+		const sessionToken = cookie.slice(cookie.indexOf('=') + 1);
+		expect((await getWsUser(env, sessionToken)).email).toBe('extension@example.com');
+		const handshake = origin => new Request('https://example.com/realtime', { headers: origin ? { Origin: origin } : {} });
+		expect(hasValidWsOrigin(handshake('https://example.com'), env)).toBe(true);
+		expect(hasValidWsOrigin(handshake('https://example.com:8080'), env)).toBe(false);
+		expect(hasValidWsOrigin(handshake(), env)).toBe(false);
 
 		const profile = await rawApi('/my/loginUserInfo', { headers: { Cookie: cookie } });
 		expect(profile.status).toBe(200);
@@ -193,6 +210,95 @@ describe('Chrome extension API', () => {
 		const endedSession = await rawApi('/login/session', { headers: { Cookie: cookie } });
 		expect(endedSession.status).toBe(200);
 		expect((await endedSession.json()).data).toBeNull();
+		expect(await getWsUser(env, sessionToken)).toBeNull();
+	});
+
+	it('keeps a moved message in the original folder after restoring it from trash', async () => {
+		const login = await rawApi('/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+			body: JSON.stringify({ email: 'extension@example.com', password: 'extension-test-password' })
+		});
+		const headers = { Cookie: login.headers.get('set-cookie').split(';')[0], Origin: 'http://example.com' };
+		const create = () => api('/folder/add', { method: 'POST', headers, body: JSON.stringify({ name: 'Archive' }) });
+		expect((await create()).code).toBe(403);
+		await env.db.prepare('INSERT INTO role_perm(role_id, perm_id) VALUES (1, 38)').run();
+		const { data: folderId } = await create();
+		expect(folderId).toBeGreaterThan(0);
+		const { email_id: emailId, user_id: userId } = await env.db.prepare(`
+			INSERT INTO email (account_id, user_id, subject, type, is_del)
+			SELECT account_id, user_id, 'Folder test', 0, 0 FROM account WHERE email = 'extension@example.com'
+			RETURNING email_id, user_id
+		`).first();
+		const emailIds = [emailId];
+		const inbox = async () => (await extensionMailService.sync({ env }, userId, {})).list.map(row => row.emailId);
+		expect(await inbox()).toContain(emailId);
+		const moved = await api('/email/move', { method: 'PUT', headers, body: JSON.stringify({ emailIds, folderId }) });
+		expect(moved.data).toEqual(emailIds);
+		expect(await inbox()).not.toContain(emailId);
+		const folder = () => api(`/email/list?folderId=${folderId}`, { headers });
+		expect((await folder()).data.total).toBe(1);
+		expect((await api(`/email/delete?emailIds=${emailId}`, { method: 'DELETE', headers })).code).toBe(200);
+		expect((await folder()).data.total).toBe(0);
+		expect((await api('/email/list?folder=trash', { headers })).data.list.map(row => row.emailId)).toContain(emailId);
+		expect((await api('/email/restore', { method: 'PUT', headers, body: JSON.stringify({ emailIds }) })).code).toBe(200);
+		expect((await folder()).data.list[0].emailId).toBe(emailId);
+		const other = await env.db.prepare("SELECT user_id FROM user WHERE email = 'admin@example.com'").first();
+		const foreign = await env.db.prepare("INSERT INTO folder (user_id, name) VALUES (?, 'Other') RETURNING folder_id").bind(other.user_id).first();
+		const denied = await api('/email/move', { method: 'PUT', headers, body: JSON.stringify({ emailIds, folderId: foreign.folder_id }) });
+		expect(denied.code).not.toBe(200);
+		expect((await folder()).data.list[0].emailId).toBe(emailId);
+	});
+
+	it('rejects anonymous and non-owner requests for a proxied image', async () => {
+		const login = await rawApi('/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+			body: JSON.stringify({ email: 'extension@example.com', password: 'extension-test-password' })
+		});
+		const headers = { Cookie: login.headers.get('set-cookie').split(';')[0] };
+		const url = 'https://images.example.net/test.png';
+		await env.db.prepare(`
+			INSERT INTO account (email, name, user_id, is_del)
+			SELECT 'proxy@example.com', 'Proxy', user_id, 0 FROM user WHERE email = 'admin@example.com'
+		`).run();
+		const image = await env.db.prepare(`
+			INSERT INTO email (account_id, user_id, content, type, is_del)
+			SELECT account_id, user_id, ?, 0, 0 FROM account WHERE email = 'proxy@example.com'
+			RETURNING email_id
+		`).bind(`<img src="${url}">`).first();
+		const proxy = `http://example.com/proxy?emailId=${image.email_id}&url=${encodeURIComponent(url)}`;
+		expect((await SELF.fetch(proxy)).status).toBe(401);
+		expect((await SELF.fetch(proxy, { headers })).status).toBe(403);
+	});
+
+	it('requires keys for login verification and a PKCE verifier for every provider', async () => {
+		await expect(settingService.set({ env }, { loginVerify: 0, siteKey: '', secretKey: '' }))
+			.rejects.toThrow(expect.objectContaining({ name: 'BizError' }));
+		for (const provider of ['linuxDo', 'github', 'google']) {
+			const response = await rawApi(`/oauth/${provider}/login`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+				body: JSON.stringify({ code: 'test', codeVerifier: 'short' })
+			});
+			expect(response.status).toBe(400);
+		}
+	});
+
+	it('isolates provider IDs and keeps active bind grants through scheduled cleanup', async () => {
+		for (const platform of ['linuxdo', 'github', 'google']) {
+			const result = await oauthService.saveAndLogin({ env }, { platform, oauthUserId: '123', username: platform });
+			expect(result.bindGrant).toBeTruthy();
+			expect(result.token).toBeNull();
+		}
+		await env.db.prepare("UPDATE oauth SET create_time = datetime('now', '-1 hour') WHERE user_id = 0").run();
+		await oauthService.clearNoBindOathUser({ env });
+		for (const identifier of ['123', 'github:123', 'google:123']) {
+			expect((await oauthService.getById({ env }, identifier)).userId).toBe(0);
+		}
+		await env.db.prepare("UPDATE oauth_bind_transaction SET expires_time = datetime('now', '-1 minute')").run();
+		await oauthService.clearNoBindOathUser({ env });
+		expect(await oauthService.getById({ env }, 'github:123')).toBeUndefined();
 	});
 
 	it('lists trash by mailbox or all mailboxes and safely restores or permanently deletes owned mail', async () => {
@@ -214,12 +320,12 @@ describe('Chrome extension API', () => {
 
 		const firstDeleted = await env.db.prepare(`
 			INSERT INTO email (send_email, name, account_id, user_id, subject, text, type, status, is_del)
-			VALUES ('sender@example.net', 'Sender', ?, ?, 'First trash', 'first', 0, 0, 1)
+			VALUES ('sender@example.net', 'Sender', ?, ?, 'First trash', 'first', 0, 0, 2)
 			RETURNING email_id
 		`).bind(firstAccount.account_id, user.user_id).first();
 		const secondDeleted = await env.db.prepare(`
 			INSERT INTO email (send_email, name, account_id, user_id, subject, text, type, status, is_del)
-			VALUES ('extension-secondary@example.com', 'Secondary', ?, ?, 'Second trash', 'second', 1, 2, 1)
+			VALUES ('extension-secondary@example.com', 'Secondary', ?, ?, 'Second trash', 'second', 1, 2, 2)
 			RETURNING email_id
 		`).bind(secondAccount.account_id, user.user_id).first();
 
@@ -227,7 +333,9 @@ describe('Chrome extension API', () => {
 			headers: { Cookie: cookie }
 		});
 		expect(firstOnly.status).toBe(200);
-		expect((await firstOnly.json()).data.list.map(item => item.emailId)).toContain(firstDeleted.email_id);
+		const firstIds = (await firstOnly.json()).data.list.map(item => item.emailId);
+		expect(firstIds).toContain(firstDeleted.email_id);
+		expect(firstIds).not.toContain(secondDeleted.email_id);
 
 		const allMailboxes = await rawApi(`/email/trash?accountId=${firstAccount.account_id}&allReceive=1&emailId=0&timeSort=0&size=50`, {
 			headers: { Cookie: cookie }

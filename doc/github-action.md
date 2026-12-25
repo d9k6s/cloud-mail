@@ -37,7 +37,9 @@
 2. 复制到 GitHub Secrets 中的 `CLOUDFLARE_ACCOUNT_ID`
 
 **运行工作流**
-1. 然后在Action页面手动运行工作流，后续同步上游后会自动部署到 Cloudflare Workers。部署后会通过 Wrangler 直接对配置的远端 D1 套用 `mail-worker/migrations`，再执行既有的 Worker 初始化流程。
+1. 在 Actions 页面手动运行工作流。工作流会先通过 Wrangler 对配置的远端 D1 套用 `mail-worker/migrations`，再部署 Worker；没有 HTTP 初始化步骤。
+
+升级到包含 `0005_upstream_dev.sql` 的版本前，请备份 D1 并确认前四份迁移已登记，且未手动执行上游自动建表脚本。此迁移会将仍有效的用户与邮箱下的旧回收站邮件转为 `is_del = 2`，保留已删除用户或邮箱下的逻辑删除状态。旧回收站邮件不推定删除时间，默认关闭定时清理。新增的文件夹创建权限需按身份分配。实时推送使用 `MailHub` Durable Object 及 `ws` 绑定。
 2. 自动同步上游可使用bot或者手动点击Sync Upstream按钮。
 
 ---

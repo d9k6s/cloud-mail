@@ -93,7 +93,8 @@ const publicService = {
 			query.orderBy(desc(email.emailId));
 		}
 
-		return query.limit(size).offset(num);
+		const rows = await query.limit(size).offset(num);
+		return rows;
 
 	},
 
