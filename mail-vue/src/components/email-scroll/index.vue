@@ -48,7 +48,7 @@
                  :data-checked="item.checked"
                  @click="jumpDetails(item)"
                  v-if="!item.expand"
-                 :key="item.emailId"
+                 :key="props.type === 'draft' ? item.draftId : item.emailId"
                  @contextmenu="handleContextmenu($event, item)"
             >
               <el-checkbox :class=" props.type === 'all-email' ? 'all-email-checkbox' : 'checkbox'"
@@ -721,6 +721,13 @@ function deleteEmail(emailIds) {
 }
 
 function addItem(email) {
+  if (props.type === 'star') {
+    const filters = emailStore.mailboxSearches.star
+    if (filters?.text || filters?.startDate || filters?.endDate) {
+      refreshList()
+      return false
+    }
+  }
 
   const existIndex = emailList.findIndex(item => item.emailId === email.emailId)
 
@@ -883,8 +890,8 @@ function getEmailList(refresh = false) {
     emailList.push(...list);
     if (refresh) scrollbarRef.value?.setScrollTop(0);
 
-    noLoading.value = data.list.length < queryParam.size;
-    followLoading.value = data.list.length >= queryParam.size;
+    noLoading.value = props.type === 'draft' || data.list.length < queryParam.size;
+    followLoading.value = !noLoading.value;
 
     total.value = data.total;
     return true;
@@ -926,7 +933,7 @@ function handleList(list) {
 }
 
 function applyHighlight(email) {
-  email.nameHtml = renderHighlight(email.name);
+  email.nameHtml = renderHighlight(props.type === 'draft' ? email.receiveEmail?.join(',') : email.name);
   email.subjectHtml = renderHighlight(email.subject);
   email.listHtml = renderHighlight(email.listText || email.text);
   email.userEmailHtml = renderHighlight(email.userEmail);
@@ -1087,6 +1094,9 @@ function renderHighlight(value) {
   }
   &.all-email {
     height: 65px;
+    .email-status {
+      align-self: start;
+    }
     @media (max-width: 1366px) {
       height: 132px;
     }
@@ -1146,6 +1156,13 @@ function renderHighlight(value) {
       height: 100%;
       align-self: start;
       padding-bottom: 30px;
+    }
+  }
+
+  @media (min-width: 1367px) {
+    // 草稿没有星标，收件人列补上星标宽度，让主题列与收件箱对齐。
+    &.draft .title {
+      grid-template-columns: calc(var(--mail-sender-width) + var(--mail-star-width)) 1fr;
     }
   }
 

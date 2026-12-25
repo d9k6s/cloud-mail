@@ -28,7 +28,18 @@ const dbInit = {
 			db.prepare('ALTER TABLE email ADD COLUMN folder_id INTEGER NOT NULL DEFAULT 0'),
 			db.prepare('ALTER TABLE setting ADD COLUMN trash_clean_days INTEGER NOT NULL DEFAULT 30'),
 			db.prepare('ALTER TABLE role ADD COLUMN folder_count INTEGER NOT NULL DEFAULT 0'),
-			db.prepare('UPDATE email SET unread = 1 WHERE type = 1 AND unread = 0'),
+			// 旧发件一次回填已读状态和地址，保留已有地址及原始收件人数组。
+			db.prepare(`UPDATE email SET
+				unread = 1,
+				sender_email = COALESCE(NULLIF(sender_email, ''), send_email, ''),
+				to_email = COALESCE(NULLIF(to_email, ''), (
+					SELECT group_concat(NULLIF(trim(CASE r.type
+						WHEN 'object' THEN json_extract(r.value, '$.address')
+						WHEN 'text' THEN r.value END), ''), ', ')
+					FROM json_each(CASE WHEN json_valid(email.recipient) THEN email.recipient ELSE '[]' END) AS r
+					WHERE typeof(r.key) = 'integer'
+				), '')
+				WHERE type = 1 AND (unread = 0 OR sender_email = '' OR to_email = '')`),
 			db.prepare(`CREATE TABLE IF NOT EXISTS folder (
 				folder_id INTEGER PRIMARY KEY AUTOINCREMENT,
 				user_id INTEGER NOT NULL,

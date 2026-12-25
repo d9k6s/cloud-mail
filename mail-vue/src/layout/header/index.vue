@@ -27,10 +27,19 @@
     <email-search
       v-else-if="showSentSearch"
       :store="sendStore"
-      :search-options="sentSearchOptions"
+      :search-options="mixedSearchOptions"
       :class="{ 'account-show': accountPanelShow }"
       @search="returnToList('send')"
       @reset="returnToList('send')"
+    />
+    <email-search
+      v-else-if="mailboxSearch"
+      :key="mailboxSearch.key"
+      :store="mailboxSearch.store"
+      :search-options="mixedSearchOptions"
+      :class="{ 'account-show': accountPanelShow }"
+      @search="returnToList(mailboxSearch.route)"
+      @reset="returnToList(mailboxSearch.route)"
     />
     <all-email-search
       v-else-if="showAllMailSearch"
@@ -113,7 +122,7 @@ import {setExtend} from "@/utils/day.js"
 import emailSearch from '@/components/email-search/index.vue'
 import allEmailSearch from '@/components/all-email-search/index.vue'
 import {useEmailStore} from '@/store/email.js'
-import {useCurrentFolder} from '@/composables/useCurrentFolder.js'
+import {folderRoute, useCurrentFolder} from '@/composables/useCurrentFolder.js'
 import {useSendStore} from '@/store/send.js'
 
 const {t} = useI18n();
@@ -135,11 +144,28 @@ const inboxSearchOptions = computed(() => [
   {label: t('sender'), type: 'sender'},
   {label: t('searchSenderAddress'), type: 'senderAddress'},
 ])
-const sentSearchOptions = computed(() => [
-  {label: t('subject'), type: 'subject'},
-  {label: t('searchSummaryContent'), type: 'content'},
+const mixedSearchOptions = computed(() => [
+  ...inboxSearchOptions.value,
   {label: t('searchRecipientAddress'), type: 'recipientAddress'},
 ])
+const mailboxSearch = computed(() => {
+  let key, target
+  if (route.name === 'draft') {
+    key = 'draft'
+  } else if (route.name === 'star' || isMailboxDetail('starred')) {
+    key = 'star'
+  } else if (route.name === 'trash' || isMailboxDetail('trash')) {
+    key = 'trash'
+  } else {
+    const folder = isMailboxDetail('folder')
+      ? emailStore.folders.find(item => item.folderId === emailStore.contentData.email?.folderId)
+      : currentFolder.value
+    if (!folder) return null
+    key = 'folder:' + folder.folderId
+    target = folderRoute(folder.name)
+  }
+  return {key, route: target ?? {name: key}, store: emailStore.mailboxSearch(key)}
+})
 const accountPanelShow = computed(() => uiStore.accountShow && settingStore.settings.manyEmail === 0 && hasPerm('account:query'))
 const showInboxSearch = computed(() =>
   route.meta.name === 'email' || isMailboxDetail('inbox')
@@ -155,9 +181,9 @@ function isMailboxDetail(mailbox) {
   return route.meta.name === 'content' && route.params.mailbox === mailbox
 }
 
-function returnToList(listName) {
+function returnToList(target) {
   if (route.meta.name !== 'content') return
-  router.push({name: listName})
+  router.push(typeof target === 'string' ? {name: target} : target)
 }
 
 const accountCount = computed(() => {
