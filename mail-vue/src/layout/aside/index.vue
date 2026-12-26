@@ -118,6 +118,11 @@
           <Icon icon="fluent:fingerprint-20-filled" width="22" height="22" />
           <span class="menu-name" style="margin-left: 15px">{{$t('inviteCode')}}</span>
         </el-menu-item>
+        <el-menu-item @click="router.push({name: 'mail-setting'})" index="mail-setting" v-perm="'setting:query'"
+                      :class="route.meta.name === 'mail-setting' ? 'choose-item' : ''">
+          <Icon icon="mdi:email-lock" width="22" height="22" />
+          <span class="menu-name" style="margin-left: 15px">{{$t('mailSettings')}}</span>
+        </el-menu-item>
         <el-menu-item @click="router.push({name: 'sys-setting'})" index="sys-setting" v-perm="'setting:query'"
                       :class="route.meta.name === 'sys-setting' ? 'choose-item' : ''">
           <Icon icon="eos-icons:system-ok-outlined" width="18" height="18" style="margin-left: 2px" />
