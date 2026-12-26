@@ -30,6 +30,7 @@ for (const locale of locales) {
 const sourceFiles = [
   'manifest.json',
   'src/background.js',
+  'src/realtime.js',
   'src/window.js',
   'src/api.js',
   'src/popup/popup.js',

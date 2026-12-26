@@ -16,7 +16,7 @@ app.get('/email/latest', async (c) => {
 });
 
 app.get('/email/trash', async (c) => {
-	const data = await emailService.trashList(c, c.req.query(), userContext.getUserId(c));
+	const data = await emailService.list(c, { ...c.req.query(), folder: 'trash' }, userContext.getUserId(c));
 	return c.json(result.ok(data));
 });
 
@@ -35,6 +35,11 @@ app.delete('/email/permanent-delete', async (c) => {
 	return c.json(result.ok());
 });
 
+app.delete('/email/trashDelete', async (c) => {
+	await emailService.trashDelete(c, c.req.query(), userContext.getUserId(c));
+	return c.json(result.ok());
+});
+
 app.get('/email/attList', async (c) => {
 	const attList = await attService.list(c, c.req.query(), userContext.getUserId(c));
 	return c.json(result.ok(attList));
@@ -44,6 +49,11 @@ app.post('/email/send', async (c) => {
 	const params = validateSendEmailInput(await readJsonBody(c, 30 * 1024 * 1024));
 	const email = await emailService.send(c, params, userContext.getUserId(c));
 	return c.json(result.ok(email));
+});
+
+app.put('/email/classify', async (c) => {
+	const data = await emailService.classify(c, userContext.getUserId(c), await readJsonBody(c, 1024));
+	return c.json(result.ok(data));
 });
 
 app.put('/email/read', async (c) => {

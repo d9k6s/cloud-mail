@@ -2,9 +2,21 @@ import { env, SELF } from 'cloudflare:test';
 import { beforeAll, describe, expect, it } from 'vitest';
 import saltHashUtils from '../src/utils/crypto-utils';
 import KvConst from '../src/const/kv-const';
+import { getWsUser, hasValidWsOrigin } from '../src/websocket/auth';
+import jwtUtils from '../src/utils/jwt-utils';
+import extensionMailService from '../src/service/extension-mail-service';
+import emailService from '../src/service/email-service';
+import { email as inbound } from '../src/email/email';
+import { prepareScan, scan } from '../src/mail-security/scan';
+import attService from '../src/service/att-service';
+import oauthService from '../src/service/oauth-service';
+import settingService from '../src/service/setting-service';
 import extensionMigration from '../migrations/0001_extension_devices.sql?raw';
 import securityMigration from '../migrations/0002_security_hardening.sql?raw';
 import loginTurnstileMigration from '../migrations/0003_login_turnstile.sql?raw';
+import syncDeleteMigration from '../migrations/0004_sync_delete.sql?raw';
+import upstreamMigration from '../migrations/0005_upstream_dev.sql?raw';
+import mailSecurityMigration from '../migrations/0006_mail_security.sql?raw';
 
 async function applySql(sql) {
 	for (const statement of sql.split(/;\s*(?:\r?\n|$)/).map(value => value.trim()).filter(Boolean)) {
@@ -30,6 +42,9 @@ describe('Chrome extension API', () => {
 		await applySql(extensionMigration);
 		await applySql(securityMigration);
 		await applySql(loginTurnstileMigration);
+		await applySql(syncDeleteMigration);
+		await applySql(upstreamMigration);
+		await applySql(mailSecurityMigration);
 
 		const { salt, hash } = await saltHashUtils.hashPassword('extension-test-password');
 		await env.db.prepare(`
@@ -96,6 +111,9 @@ describe('Chrome extension API', () => {
 			headers: authorization
 		});
 		expect(deleted.code).toBe(200);
+		const trash = await env.db.prepare('SELECT is_del, trash_time FROM email WHERE email_id = ?').bind(emailId).first();
+		expect(trash.is_del).toBe(2);
+		expect(trash.trash_time).toBeTruthy();
 
 		const syncAfterDelete = await api('/extension/sync?cursor=0&size=30', { headers: authorization });
 		expect(syncAfterDelete.data.list).toHaveLength(0);
@@ -146,6 +164,78 @@ describe('Chrome extension API', () => {
 		expect(secondRevoke.code).toBe(200);
 	});
 
+	it('binds single-use realtime tickets to an extension origin, device and personal hub', async () => {
+		const login = await api('/extension/auth/login', {
+			method: 'POST',
+			body: JSON.stringify({ email: 'extension@example.com', password: 'extension-test-password' })
+		});
+		const { accessToken, deviceId, user } = login.data;
+		const origin = `chrome-extension://${'a'.repeat(32)}`;
+		const headers = { Authorization: `Bearer ${accessToken}`, Origin: origin };
+		const issue = options => api('/extension/realtime-ticket', { method: 'POST', headers: options });
+		const connect = (ticket, source = origin, query = '') => SELF.fetch(`https://example.com/realtime/extension${query}`, {
+			headers: { Upgrade: 'websocket', Origin: source, 'Sec-WebSocket-Protocol': `cloud-mail-v1, ticket.${ticket}` }
+		});
+		expect((await issue({ Origin: origin })).code).toBe(401);
+		expect((await issue({ ...headers, Origin: 'http://example.com' })).code).toBe(403);
+		expect((await connect(accessToken)).status).toBe(401);
+		const { ticket } = (await issue(headers)).data;
+		expect((await issue({ ...headers, Authorization: `Bearer ${ticket}` })).code).toBe(401);
+		const claims = await jwtUtils.verifyToken({ env }, ticket);
+		expect(claims.exp - claims.iat).toBe(30);
+		const expired = await jwtUtils.generateToken({ env }, claims, -1);
+		expect((await connect(expired)).status).toBe(401);
+		const expiredSession = await jwtUtils.generateToken({ env }, { ...claims, expiresAt: Date.now() - 1 }, 30);
+		expect((await connect(expiredSession)).status).toBe(401);
+		const setScopes = scopes => env.db.prepare('UPDATE extension_device SET scopes = ? WHERE device_id = ?')
+			.bind(JSON.stringify(scopes), deviceId).run();
+		await setScopes(['mail.read']);
+		expect((await issue(headers)).code).toBe(403);
+		expect((await connect(ticket)).status).toBe(401);
+		await setScopes(login.data.scopes);
+		expect((await connect(ticket, `chrome-extension://${'b'.repeat(32)}`)).status).toBe(401);
+		expect((await connect(ticket, origin, '?scope=all-email')).status).toBe(403);
+		expect((await connect(ticket, 'https://example.com')).status).toBe(403);
+		const response = await connect(ticket);
+		expect(response.status).toBe(101);
+		expect(response.headers.get('Sec-WebSocket-Protocol')).toBe('cloud-mail-v1');
+		const socket = response.webSocket;
+		socket.accept();
+		expect((await connect(ticket)).status).toBe(401);
+		const received = [];
+		socket.addEventListener('message', event => { received.push(event.data); });
+		const hub = env.ws.getByName(String(user.userId));
+		await env.ws.getByName('all-email').notify({ type: 'other' });
+		await hub.notify({ type: 'new_message', emailId: 42, userId: user.userId });
+		socket.send('ping');
+		await expect.poll(() => received).toEqual(['{"type":"new_message"}', 'pong']);
+		const next = (await issue(headers)).data.ticket;
+		const closed = new Promise(resolve => socket.addEventListener('close', event => {
+			socket.close();
+			resolve(event.code);
+		}));
+		await api(`/extension/devices/${deviceId}`, { method: 'DELETE', headers });
+		expect((await connect(next)).status).toBe(401);
+		await hub.notify({ type: 'new_message' });
+		expect(await closed).toBe(4401);
+		expect(received).toHaveLength(2);
+	});
+
+	it('pages forward after an empty baseline without changing the popup snapshot', async () => {
+		const { user_id, account_id } = await env.db.prepare('SELECT user_id, account_id FROM account LIMIT 1').first();
+		const insert = env.db.prepare(`
+			INSERT INTO email (send_email, account_id, user_id, subject, type, status, unread, is_del)
+			VALUES ('mail@example.net', ?, ?, ?, 0, 0, 0, 0)
+		`);
+		await env.db.batch(['first', 'last'].map(subject => insert.bind(account_id, user_id, subject)));
+		const snapshot = await extensionMailService.sync({ env }, user_id, { cursor: 0, size: 1 });
+		const page = await extensionMailService.sync({ env }, user_id, { cursor: 0, size: 1, incremental: '1' });
+		expect(snapshot.list[0].subject).toBe('last');
+		expect(page.hasMore).toBe(true);
+		expect(page.cursor).toBeLessThan(snapshot.cursor);
+		await env.db.prepare("DELETE FROM email WHERE send_email = 'mail@example.net'").run();
+	});
+
 	it('uses an HttpOnly browser session, authorizes attachments and revokes the exact session', async () => {
 		const anonymousSession = await rawApi('/login/session');
 		expect(anonymousSession.status).toBe(200);
@@ -162,6 +252,24 @@ describe('Chrome extension API', () => {
 		expect(setCookie).toContain('HttpOnly');
 		expect(setCookie).toContain('SameSite=Strict');
 		const cookie = setCookie.split(';')[0];
+		const sessionToken = cookie.slice(cookie.indexOf('=') + 1);
+		expect((await getWsUser(env, sessionToken)).email).toBe('extension@example.com');
+		const handshake = origin => new Request('https://example.com/realtime', { headers: origin ? { Origin: origin } : {} });
+		expect(hasValidWsOrigin(handshake('https://example.com'), env)).toBe(true);
+		expect(hasValidWsOrigin(handshake('https://example.com:8080'), env)).toBe(false);
+		expect(hasValidWsOrigin(handshake(), env)).toBe(false);
+		expect(hasValidWsOrigin(handshake(`chrome-extension://${'a'.repeat(32)}`), env)).toBe(false);
+		const webResponse = await SELF.fetch('https://example.com/realtime', {
+			headers: { Upgrade: 'websocket', Origin: 'https://example.com', Cookie: cookie }
+		});
+		const webSocket = webResponse.webSocket;
+		webSocket.accept();
+		const webMessage = new Promise(resolve => webSocket.addEventListener('message', event => resolve(event.data)));
+		const webUser = await getWsUser(env, sessionToken);
+		const payload = { type: 'new_message', userId: webUser.userId, accountId: 2, emailId: 3 };
+		await env.ws.getByName(String(webUser.userId)).notify(payload);
+		expect(JSON.parse(await webMessage)).toEqual(payload);
+		webSocket.close();
 
 		const profile = await rawApi('/my/loginUserInfo', { headers: { Cookie: cookie } });
 		expect(profile.status).toBe(200);
@@ -193,6 +301,170 @@ describe('Chrome extension API', () => {
 		const endedSession = await rawApi('/login/session', { headers: { Cookie: cookie } });
 		expect(endedSession.status).toBe(200);
 		expect((await endedSession.json()).data).toBeNull();
+		expect(await getWsUser(env, sessionToken)).toBeNull();
+	});
+
+	it('keeps a moved message in the original folder after restoring it from trash', async () => {
+		const login = await rawApi('/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+			body: JSON.stringify({ email: 'extension@example.com', password: 'extension-test-password' })
+		});
+		const headers = { Cookie: login.headers.get('set-cookie').split(';')[0], Origin: 'http://example.com' };
+		const create = () => api('/folder/add', { method: 'POST', headers, body: JSON.stringify({ name: 'Archive' }) });
+		expect((await create()).code).toBe(403);
+		await env.db.prepare('INSERT INTO role_perm(role_id, perm_id) VALUES (1, 38)').run();
+		const { data: folderId } = await create();
+		expect(folderId).toBeGreaterThan(0);
+		const { email_id: emailId, user_id: userId } = await env.db.prepare(`
+			INSERT INTO email (account_id, user_id, subject, type, is_del)
+			SELECT account_id, user_id, 'Folder test', 0, 0 FROM account WHERE email = 'extension@example.com'
+			RETURNING email_id, user_id
+		`).first();
+		const emailIds = [emailId];
+		const inbox = async () => (await extensionMailService.sync({ env }, userId, {})).list.map(row => row.emailId);
+		expect(await inbox()).toContain(emailId);
+		const moved = await api('/email/move', { method: 'PUT', headers, body: JSON.stringify({ emailIds, folderId }) });
+		expect(moved.data).toEqual(emailIds);
+		expect(await inbox()).not.toContain(emailId);
+		const folder = () => api(`/email/list?folderId=${folderId}`, { headers });
+		expect((await folder()).data.total).toBe(1);
+		expect((await api(`/email/delete?emailIds=${emailId}`, { method: 'DELETE', headers })).code).toBe(200);
+		expect((await folder()).data.total).toBe(0);
+		expect((await api('/email/list?folder=trash', { headers })).data.list.map(row => row.emailId)).toContain(emailId);
+		expect((await api('/email/restore', { method: 'PUT', headers, body: JSON.stringify({ emailIds }) })).code).toBe(200);
+		expect((await folder()).data.list[0].emailId).toBe(emailId);
+		const other = await env.db.prepare("SELECT user_id FROM user WHERE email = 'admin@example.com'").first();
+		const foreign = await env.db.prepare("INSERT INTO folder (user_id, name) VALUES (?, 'Other') RETURNING folder_id").bind(other.user_id).first();
+		const denied = await api('/email/move', { method: 'PUT', headers, body: JSON.stringify({ emailIds, folderId: foreign.folder_id }) });
+		expect(denied.code).not.toBe(200);
+		expect((await folder()).data.list[0].emailId).toBe(emailId);
+		expect((await api('/setting/set/security', { method: 'PUT', headers, body: '{}' })).code).toBe(403);
+		const classify = label => api('/email/classify', { method: 'PUT', headers, body: JSON.stringify({ emailId, label }) });
+		await expect(emailService.classify({ env }, other.user_id, { emailId, label: 'spam' })).rejects.toThrow('Email not found');
+		await env.db.prepare("UPDATE email SET content='<p>test</p>', code='123456' WHERE email_id=?").bind(emailId).run();
+		expect((await classify('fraud')).data).toEqual({ folderId: -2 });
+		expect((await api('/email/list?folderId=-2', { headers })).data.list[0]).toMatchObject({
+			emailId, content: '', code: '', attList: [], securityLabel: 'fraud'
+		});
+		expect((await api('/email/move', { method: 'PUT', headers, body: JSON.stringify({ emailIds, folderId: 0 }) })).code).not.toBe(200);
+		await expect(extensionMailService.detail({ env }, userId, emailId)).rejects.toThrow('Email not found');
+		expect(await inbox()).not.toContain(emailId);
+		await emailService.forwardOnSiteEmail({}, [{ folderId: -2 }], {});
+		expect((await classify('normal')).data).toEqual({ folderId: 0 });
+		expect(await inbox()).toContain(emailId);
+	});
+
+	it('quarantines a synthetic MX delivery before queuing notifications or forwarding', async () => {
+		await env.db.prepare(`INSERT INTO mail_security_policy VALUES(1, '{"mode":"filter"}')`).run();
+		const events = [];
+		const to = 'extension@example.com';
+		const from = 'sender@example.org';
+		const raw = `From: ${from}\r\nTo: ${to}\r\nSubject: Quarantine test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n請立即提供密碼`;
+		await inbound({ to, from, raw: new Response(raw).body, forward: () => events.push('forward'),
+			setReject: reason => events.push(reason) }, env, { waitUntil: () => events.push('queued') });
+		expect(events).toEqual([]);
+		const row = await env.db.prepare(`SELECT * FROM email WHERE subject='Quarantine test'`).first();
+		expect(row).toMatchObject({ folder_id: -2, is_del: 0 });
+		expect(JSON.parse(row.security_report).verdict).toBe('fraud');
+		const key = 'attachments/isolated.png';
+		await env.db.prepare('INSERT INTO attachments(user_id,email_id,account_id,key) VALUES(?,?,?,?)')
+			.bind(row.user_id, row.email_id, row.account_id, key).run();
+		expect(await attService.selectAuthorizedByKey({ env }, key, row.user_id)).toBeFalsy();
+		await emailService.classify({ env }, row.user_id, { emailId: row.email_id, label: 'normal' });
+		expect(await attService.selectAuthorizedByKey({ env }, key, row.user_id)).toBeTruthy();
+	});
+
+	it('separates personal samples and drops withdrawn labels on the next scan', async () => {
+		await env.db.prepare(`INSERT OR REPLACE INTO mail_security_policy VALUES(1, '{"mode":"filter","learning":true}')`).run();
+		const { user_id: owner, account_id: account } = await env.db.prepare('SELECT user_id, account_id FROM account LIMIT 1').first();
+		const sample = '專屬特賣大拍賣 限時優惠 退訂';
+		const inserts = Array.from({ length: 20 }, (_, index) => env.db.prepare(
+			'INSERT INTO email(user_id,account_id,type,is_del,security_label,text) VALUES(?,?,0,0,?,?) RETURNING email_id'
+		).bind(owner, account, index < 10 ? 'normal' : 'spam', index < 10 ? '會議紀錄' : sample));
+		const rows = await env.db.batch(inserts);
+		const classify = await prepareScan(env, { text: sample });
+		expect(await classify(owner)).toMatchObject({ folderId: -1, securityReport: { learning: { spam: 'risk' } } });
+		expect(await classify(owner + 1)).toMatchObject({ folderId: 0, securityReport: { learning: { spam: 'untrained' } } });
+		const other = await env.db.prepare("SELECT user_id FROM user WHERE email='admin@example.com'").first();
+		await env.db.prepare("INSERT INTO account(email,name,user_id,is_del) VALUES('admin@example.com','Test',?,0)").bind(other.user_id).run();
+		const sent = await env.db.prepare("INSERT INTO email(user_id,account_id,type,text) VALUES(?,?,1,?) RETURNING email_id")
+			.bind(owner, account, sample).first();
+		const tasks = [];
+		const deliveries = await emailService.HandleOnSiteEmail({ env, executionCtx: { waitUntil: task => tasks.push(task) } },
+			['extension@example.com', 'admin@example.com'], { emailId: sent.email_id, sendEmail: 'test@example.com', text: sample }, []);
+		await Promise.all(tasks);
+		expect(deliveries.map(row => row.folderId)).toEqual([-1, 0]);
+		expect(tasks).toHaveLength(2);
+		const emailId = rows.at(-1).results[0].email_id;
+		await emailService.classify({ env }, owner, { emailId, label: null });
+		expect((await classify(owner)).folderId).toBe(0);
+	});
+
+	it('uses AI only near the threshold and limits the shared daily budget', async () => {
+		await env.db.prepare(`INSERT OR REPLACE INTO mail_security_policy VALUES(1, '{"mode":"filter","ai":true}')`).run();
+		await env.db.prepare(`INSERT INTO mail_security_budget VALUES(1,date('now'),99)`).run();
+		let calls = 0;
+		const context = { db: env.db, ai: { run: async () => {
+			calls++;
+			return { response: '{"label":"fraud"}' };
+		} } };
+		expect((await scan(context, { text: 'hello' })).folderId).toBe(0);
+		const mail = { text: '請提供密碼' };
+		expect((await scan(context, mail)).folderId).toBe(-2);
+		expect(await scan(context, mail)).toMatchObject({ folderId: 0, securityReport: { ai: 'budget' } });
+		expect(calls).toBe(1);
+	});
+
+	it('rejects anonymous and non-owner requests for a proxied image', async () => {
+		const login = await rawApi('/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+			body: JSON.stringify({ email: 'extension@example.com', password: 'extension-test-password' })
+		});
+		const headers = { Cookie: login.headers.get('set-cookie').split(';')[0] };
+		const url = 'https://images.example.net/test.png';
+		await env.db.prepare(`
+			INSERT INTO account (email, name, user_id, is_del)
+			SELECT 'proxy@example.com', 'Proxy', user_id, 0 FROM user WHERE email = 'admin@example.com'
+		`).run();
+		const image = await env.db.prepare(`
+			INSERT INTO email (account_id, user_id, content, type, is_del)
+			SELECT account_id, user_id, ?, 0, 0 FROM account WHERE email = 'proxy@example.com'
+			RETURNING email_id
+		`).bind(`<img src="${url}">`).first();
+		const proxy = `http://example.com/proxy?emailId=${image.email_id}&url=${encodeURIComponent(url)}`;
+		expect((await SELF.fetch(proxy)).status).toBe(401);
+		expect((await SELF.fetch(proxy, { headers })).status).toBe(403);
+	});
+
+	it('requires keys for login verification and a PKCE verifier for every provider', async () => {
+		await expect(settingService.set({ env }, { loginVerify: 0, siteKey: '', secretKey: '' }))
+			.rejects.toThrow(expect.objectContaining({ name: 'BizError' }));
+		for (const provider of ['linuxDo', 'github', 'google']) {
+			const response = await rawApi(`/oauth/${provider}/login`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+				body: JSON.stringify({ code: 'test', codeVerifier: 'short' })
+			});
+			expect(response.status).toBe(400);
+		}
+	});
+
+	it('isolates provider IDs and keeps active bind grants through scheduled cleanup', async () => {
+		for (const platform of ['linuxdo', 'github', 'google']) {
+			const result = await oauthService.saveAndLogin({ env }, { platform, oauthUserId: '123', username: platform });
+			expect(result.bindGrant).toBeTruthy();
+			expect(result.token).toBeNull();
+		}
+		await env.db.prepare("UPDATE oauth SET create_time = datetime('now', '-1 hour') WHERE user_id = 0").run();
+		await oauthService.clearNoBindOathUser({ env });
+		for (const identifier of ['123', 'github:123', 'google:123']) {
+			expect((await oauthService.getById({ env }, identifier)).userId).toBe(0);
+		}
+		await env.db.prepare("UPDATE oauth_bind_transaction SET expires_time = datetime('now', '-1 minute')").run();
+		await oauthService.clearNoBindOathUser({ env });
+		expect(await oauthService.getById({ env }, 'github:123')).toBeUndefined();
 	});
 
 	it('lists trash by mailbox or all mailboxes and safely restores or permanently deletes owned mail', async () => {
@@ -214,12 +486,12 @@ describe('Chrome extension API', () => {
 
 		const firstDeleted = await env.db.prepare(`
 			INSERT INTO email (send_email, name, account_id, user_id, subject, text, type, status, is_del)
-			VALUES ('sender@example.net', 'Sender', ?, ?, 'First trash', 'first', 0, 0, 1)
+			VALUES ('sender@example.net', 'Sender', ?, ?, 'First trash', 'first', 0, 0, 2)
 			RETURNING email_id
 		`).bind(firstAccount.account_id, user.user_id).first();
 		const secondDeleted = await env.db.prepare(`
 			INSERT INTO email (send_email, name, account_id, user_id, subject, text, type, status, is_del)
-			VALUES ('extension-secondary@example.com', 'Secondary', ?, ?, 'Second trash', 'second', 1, 2, 1)
+			VALUES ('extension-secondary@example.com', 'Secondary', ?, ?, 'Second trash', 'second', 1, 2, 2)
 			RETURNING email_id
 		`).bind(secondAccount.account_id, user.user_id).first();
 
@@ -227,7 +499,9 @@ describe('Chrome extension API', () => {
 			headers: { Cookie: cookie }
 		});
 		expect(firstOnly.status).toBe(200);
-		expect((await firstOnly.json()).data.list.map(item => item.emailId)).toContain(firstDeleted.email_id);
+		const firstIds = (await firstOnly.json()).data.list.map(item => item.emailId);
+		expect(firstIds).toContain(firstDeleted.email_id);
+		expect(firstIds).not.toContain(secondDeleted.email_id);
 
 		const allMailboxes = await rawApi(`/email/trash?accountId=${firstAccount.account_id}&allReceive=1&emailId=0&timeSort=0&size=50`, {
 			headers: { Cookie: cookie }

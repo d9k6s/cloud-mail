@@ -12,6 +12,14 @@ database_id = "00000000-0000-0000-0000-000000000001"
 binding = "kv"
 id = "00000000000000000000000000000001"
 
+[[durable_objects.bindings]]
+name = "ws"
+class_name = "MailHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MailHub"]
+
 [vars]
 ai_model = ""
 analysis_cache = false

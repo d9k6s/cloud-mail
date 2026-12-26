@@ -1,30 +1,28 @@
 <p align="center">
     <img src="doc/demo/logo.png" width="80px" />
     <h1 align="center">Cloud Mail</h1>
-    <p align="center">A simple, responsive email service designed to run on Cloudflare Workers 🎉</p> 
+    <p align="center">An all-in-one email service platform powered by Cloudflare</p>
     <p align="center">
-       <a href="/README.md" style="margin-left: 5px">简体中文</a> | English 
-    </p>
-    <p align="center">
+        <a href="https://www.cloudflare.com/" target="_blank">
+            <img src="https://img.shields.io/badge/Cloudflare-F38020?labelColor=F38020&amp;color=F38020&amp;logo=cloudflare&amp;logoColor=white" alt="Cloudflare" />
+        </a>
+        <a href="https://github.com/maillab/cloud-mail/releases" target="_blank" >
+            <img src="https://img.shields.io/github/v/release/maillab/cloud-mail?logo=github&amp;logoColor=white" alt="releases" />
+        </a>
         <a href="https://github.com/maillab/cloud-mail/tree/main?tab=MIT-1-ov-file" target="_blank" >
             <img src="https://img.shields.io/badge/license-MIT-green" />
-        </a>    
-        <a href="https://github.com/maillab/cloud-mail/releases" target="_blank" >
-            <img src="https://img.shields.io/github/v/release/maillab/cloud-mail" alt="releases" />
-        </a>  
-        <a href="https://github.com/maillab/cloud-mail/issues" >
-            <img src="https://img.shields.io/github/issues/maillab/cloud-mail" alt="issues" />
-        </a>  
-        <a href="https://github.com/maillab/cloud-mail/stargazers" target="_blank">
-            <img src="https://img.shields.io/github/stars/maillab/cloud-mail" alt="stargazers" />
-        </a>  
-        <a href="https://github.com/maillab/cloud-mail/forks" target="_blank" >
-            <img src="https://img.shields.io/github/forks/maillab/cloud-mail" alt="forks" />
         </a>
+    </p>
+    <p align="center">
+        <a href="https://skymail.ink">Live Demo</a> · <a href="https://docs.skymail.ink/en/">Deployment Guide</a> ·
+        <a href="/README.md">简体中文</a> | English | <a href="/README-ja.md">日本語</a>
     </p>
     <p align="center">
         <a href="https://trendshift.io/repositories/20459" target="_blank" >
             <img src="https://trendshift.io/api/badge/repositories/20459" alt="trendshift" >
+        </a>
+        <a href="https://hellogithub.com/repository/1b1da1f9ae4c4175baa3d762b4e0ba41" target="_blank">
+            <img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=1b1da1f9ae4c4175baa3d762b4e0ba41" alt="HelloGitHub" />
         </a>
     </p>
 </p>
@@ -33,13 +31,9 @@
 With only one domain, you can create multiple different email addresses, similar to major email platforms. This project can be deployed on Cloudflare Workers to reduce server costs and build your own email service.
 ## Project Showcase
 
-- [Live Demo](https://skymail.ink)<br>
-- [Deployment Guide](https://doc.skymail.ink/en/)<br>
-
-
-| ![](/doc/demo/demo1.png) | ![](/doc/demo/demo2.png) |
-|--------------------------|--------------------------|
-| ![](/doc/demo/demo3.png) | ![](/doc/demo/demo4.png) |
+| ![](/doc/demo/en/demo.jpg)  | ![](/doc/demo/en/demo1.jpg) |
+|-----------------------------|-----------------------------|
+| ![](/doc/demo/en/demo2.jpg) | ![](/doc/demo/en/demo3.jpg) |
 
 ## Features
 
@@ -57,7 +51,7 @@ With only one domain, you can create multiple different email addresses, similar
 
 - **🔔 Email Push**: Forward received emails to Telegram bots or other email providers.
 
-- **🧩 Chrome Extension**: Browse multiple mailboxes, show unread badges, receive real-time Web Push notifications, and send messages.
+- **🧩 Chrome Extension**: Browse multiple mailboxes, show unread badges, receive Web Push notifications, and send messages. WebSocket updates and scheduled sync keep the inbox current.
 
 - **📡 Open API**: Supports batch user creation via API and multi-condition email queries
 
@@ -83,7 +77,7 @@ With only one domain, you can create multiple different email addresses, similar
 
 - **UI Framework**: [Element Plus](https://element-plus.org/)
 
-- **Email Service**: [Resend](https://resend.com/)
+- **Email Sending**: [Cloudflare Email](https://developers.cloudflare.com/email-service/) / [Resend](https://resend.com/)
 
 - **Cache**: [Cloudflare KV](https://developers.cloudflare.com/kv/)
 
@@ -94,6 +88,8 @@ With only one domain, you can create multiple different email addresses, similar
 ## Security configuration
 
 Apply the D1 migrations in `mail-worker/migrations` before deployment. The application now creates its settings cache on first read and no longer exposes an HTTP initialization endpoint.
+
+Mail screening requires `0006_mail_security.sql` and defaults to observation only. See the [mail security guide (Traditional Chinese)](doc/mail-security.md) before enabling quarantine, feeds, learning or Workers AI.
 
 If Resend webhooks are enabled, run `pnpm wrangler secret put resend_webhook_secret` from `mail-worker` and enter the Resend webhook signing secret. When this secret is absent, webhook requests fail closed instead of bypassing signature verification.
 
@@ -143,16 +139,6 @@ cloud-mail
 
 ```
 
-## Sponsor
-
-<a href="https://doc.skymail.ink/support.html">
-<img width="170px" src="./doc/images/support.png" alt="">
-</a>
-
 ## License
 
 This project is licensed under the [MIT](LICENSE) license.
-
-## Communication
-
-[Telegram](https://t.me/cloud_mail_tg)

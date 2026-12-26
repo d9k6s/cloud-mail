@@ -42,28 +42,29 @@ const extensionMailService = {
 
 	async sync(c, userId, params) {
 		const cursor = positiveInteger(params?.cursor);
+		const incremental = cursor > 0 || params?.incremental === '1';
 		const accountId = positiveInteger(params?.accountId);
 		const size = Math.min(50, positiveInteger(params?.size, 30));
 		await assertAccount(c, userId, accountId);
 
 		const accountCondition = accountId ? ' AND e.account_id = ?' : '';
-		const query = cursor
+		const query = incremental
 			? `SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
-				e.unread, e.create_time AS createTime
+				json_extract(e.security_report, '$.verdict') AS risk, e.unread, e.create_time AS createTime
 				FROM email e JOIN account a ON a.account_id = e.account_id
 				WHERE e.user_id = ? AND e.email_id > ? AND e.type = ? AND e.is_del = ?
-					AND a.is_del = ?${accountCondition}
+					AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 				ORDER BY e.email_id ASC LIMIT ?`
 			: `SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
-				e.unread, e.create_time AS createTime
+				json_extract(e.security_report, '$.verdict') AS risk, e.unread, e.create_time AS createTime
 				FROM email e JOIN account a ON a.account_id = e.account_id
 				WHERE e.user_id = ? AND e.type = ? AND e.is_del = ?
-					AND a.is_del = ?${accountCondition}
+					AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 				ORDER BY e.email_id DESC LIMIT ?`;
 
-		const values = cursor
+		const values = incremental
 			? [userId, cursor, emailConst.type.RECEIVE, isDel.NORMAL, isDel.NORMAL]
 			: [userId, emailConst.type.RECEIVE, isDel.NORMAL, isDel.NORMAL];
 		if (accountId) values.push(accountId);
@@ -72,7 +73,7 @@ const extensionMailService = {
 		const { results } = await c.env.db.prepare(query).bind(...values).all();
 		const hasMore = results.length > size;
 		let list = results.slice(0, size);
-		if (!cursor) list = list.reverse();
+		if (!incremental) list = list.reverse();
 
 		const countValues = [userId, emailConst.type.RECEIVE, isDel.NORMAL, emailConst.unread.UNREAD, isDel.NORMAL];
 		if (accountId) countValues.push(accountId);
@@ -80,7 +81,7 @@ const extensionMailService = {
 			SELECT COUNT(*) AS total
 			FROM email e JOIN account a ON a.account_id = e.account_id
 			WHERE e.user_id = ? AND e.type = ? AND e.is_del = ? AND e.unread = ?
-				AND a.is_del = ?${accountCondition}
+				AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 		`).bind(...countValues).first();
 
 		const latestCursor = list.reduce((max, item) => Math.max(max, item.emailId), cursor);
@@ -91,10 +92,10 @@ const extensionMailService = {
 		const row = await c.env.db.prepare(`
 			SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
-				e.cc, e.bcc, e.recipient, e.unread, e.create_time AS createTime
+				json_extract(e.security_report, '$.verdict') AS risk, e.cc, e.bcc, e.recipient, e.unread, e.create_time AS createTime
 			FROM email e JOIN account a ON a.account_id = e.account_id
 			WHERE e.email_id = ? AND e.user_id = ? AND e.type = ?
-				AND e.is_del = ? AND a.is_del = ?
+				AND e.is_del = ? AND a.is_del = ? AND e.folder_id >= 0
 		`).bind(emailId, userId, emailConst.type.RECEIVE, isDel.NORMAL, isDel.NORMAL).first();
 		if (!row) throw new BizError('Email not found', 404);
 		return row;
@@ -119,9 +120,9 @@ const extensionMailService = {
 		}
 
 		const deletion = await c.env.db.prepare(`
-			UPDATE email SET is_del = ?
+			UPDATE email SET is_del = ?, trash_time = CURRENT_TIMESTAMP
 			WHERE email_id = ? AND user_id = ? AND type = ? AND is_del = ?
-		`).bind(isDel.DELETE, emailId, userId, emailConst.type.RECEIVE, isDel.NORMAL).run();
+		`).bind(emailConst.TRASH, emailId, userId, emailConst.type.RECEIVE, isDel.NORMAL).run();
 		if (deletion.meta?.changes !== 1) throw new BizError('Email not found', 404);
 	},
 

@@ -4,6 +4,6 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
 	plugins: [cloudflareTest({ wrangler: { configPath: './wrangler-extension-test.toml' } })],
 	test: {
-		include: ['test/index.spec.js']
+		include: ['test/index.spec.js', 'test/security-utils.spec.js']
 	}
 });

@@ -3,13 +3,17 @@ import {
   clearSession,
   getSession,
   getSyncState,
+  SESSION_KEY,
   setSyncState,
   subscribeToPush
 } from './api.js';
 import { forgetPopupWindow, openPopupWindow } from './window.js';
+import { createRealtime } from './realtime.js';
 
 const SYNC_ALARM = 'cloud-mail-fallback-sync';
 let syncPromise = null;
+let syncPending = false;
+const realtime = createRealtime(() => { synchronize().catch(() => {}); });
 
 async function updateBadge(unreadCount) {
   const count = Number(unreadCount || 0);
@@ -23,41 +27,89 @@ async function showMailNotification(email) {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
     title: sender,
-    message: email.subject || chrome.i18n.getMessage('noSubject'),
+    message: ['spam', 'fraud', 'suspect'].includes(email.risk)
+      ? chrome.i18n.getMessage('mailRisk') : email.subject || chrome.i18n.getMessage('noSubject'),
     contextMessage: email.accountEmail || '',
     priority: 1
   });
 }
 
-export async function synchronize({ notify = true } = {}) {
+async function pullMail() {
+  const session = await getSession();
+  realtime.start(session);
+  if (!session) return null;
+  const { deviceId } = session;
+  try {
+    const state = await getSyncState();
+    let cursor = state.cursor || 0;
+    let data;
+    do {
+      const previous = cursor;
+      const mode = state.initialized && !cursor ? '&incremental=1' : '';
+      data = await apiRequest(`/extension/sync?cursor=${cursor}&size=50${mode}`, { signal: AbortSignal.timeout(20000) });
+      if ((await getSession())?.deviceId !== deviceId) return null;
+      if (state.initialized) {
+        for (const email of data.list) {
+          if (email.emailId <= cursor) continue;
+          if ((await getSession())?.deviceId !== deviceId) return null;
+          await showMailNotification(email);
+          cursor = email.emailId;
+          if (!await setSyncState(deviceId, cursor)) return null;
+        }
+      } else {
+        cursor = data.cursor;
+        if (!await setSyncState(deviceId, cursor)) return null;
+      }
+      await updateBadge(data.unreadCount);
+      if (cursor > previous) {
+        chrome.runtime.sendMessage({ type: 'mail-updated', deviceId }).catch(() => {});
+      }
+      if (!state.initialized || cursor <= previous) break;
+    } while (data.hasMore);
+    return data;
+  } catch (error) {
+    if (error.code === 401) await clearSession(deviceId);
+    throw error;
+  }
+}
+
+export function synchronize() {
+  syncPending = true;
   if (syncPromise) return syncPromise;
   syncPromise = (async () => {
-    const session = await getSession();
-    if (!session) return null;
-    const state = await getSyncState();
-    const data = await apiRequest(`/extension/sync?cursor=${state.cursor || 0}&size=50`);
-    const shouldNotify = notify && state.initialized;
-    if (shouldNotify) {
-      for (const email of data.list) await showMailNotification(email);
+    try {
+      let data;
+      while (syncPending) {
+        syncPending = false;
+        try {
+          data = await pullMail();
+        } catch (error) {
+          if (!syncPending) throw error;
+        }
+      }
+      return data;
+    } finally {
+      syncPromise = null;
     }
-    await setSyncState({ cursor: data.cursor, initialized: true });
-    await updateBadge(data.unreadCount);
-    return data;
-  })().catch(async error => {
-    console.error('Cloud Mail sync failed:', error);
-    if (error.code === 401) await clearSession();
-    throw error;
-  }).finally(() => { syncPromise = null; });
+  })();
   return syncPromise;
 }
 
 async function initializeSession() {
   const session = await getSession();
   if (!session) return { connected: false };
-  await synchronize({ notify: false });
-  const push = await subscribeToPush(self.registration);
-  return push;
+  await synchronize();
+  return subscribeToPush(self.registration);
 }
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes[SESSION_KEY]) return;
+  const { oldValue, newValue } = changes[SESSION_KEY];
+  if (oldValue?.deviceId !== newValue?.deviceId) {
+    realtime.stop();
+    if (newValue) synchronize().catch(() => {});
+  }
+});
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(SYNC_ALARM, { periodInMinutes: 5 });
@@ -98,7 +150,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message?.type === 'sync-now') {
-    synchronize({ notify: false }).then(sendResponse).catch(error => sendResponse({ error: error.message }));
+    synchronize().then(sendResponse).catch(error => sendResponse({ error: error.message }));
     return true;
   }
   return false;

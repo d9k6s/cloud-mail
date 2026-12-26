@@ -1,75 +1,56 @@
 <template>
-  <emailScroll ref="trashScroll"
-               type="trash"
+  <emailScroll type="trash" ref="scroll"
+               :highlight-text="search.searchParams.text"
                :get-email-list="getEmailList"
-               :email-delete="emailPermanentDelete"
-               :email-restore="emailRestore"
-               :show-star="false"
-               show-status
-               action-left="4px"
-               @jump="jumpContent"
-               :time-sort="params.timeSort"
-  >
-    <template #first>
-      <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-down-outline"
-            v-if="params.timeSort === 0" width="28" height="28"/>
-      <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-up-outline" v-else
-            width="28" height="28"/>
-    </template>
-  </emailScroll>
+               :email-delete="trashDelete"
+               :star-add="starAdd"
+               :star-cancel="starCancel"
+               :email-read="emailRead"
+               show-unread
+               :show-account-icon="false"
+               actionLeft="4px"
+               @jump="jumpContent" />
 </template>
 
 <script setup>
-import {defineOptions, reactive, ref, watch} from 'vue'
-import {Icon} from '@iconify/vue'
 import emailScroll from '@/components/email-scroll/index.vue'
-import {emailPermanentDelete, emailRestore, trashList} from '@/request/email.js'
-import {useAccountStore} from '@/store/account.js'
+import {onMounted, ref, watch} from 'vue'
+import {emailList, emailRead, trashDelete} from '@/request/email.js'
+import {starAdd, starCancel} from '@/request/star.js'
 import {useEmailStore} from '@/store/email.js'
+import {useAccountStore} from '@/store/account.js'
 import router from '@/router/index.js'
 
-defineOptions({
-  name: 'trash'
-})
+defineOptions({ name: 'trash' })
 
-const accountStore = useAccountStore()
 const emailStore = useEmailStore()
-const trashScroll = ref({})
-const params = reactive({
-  timeSort: 0
+const accountStore = useAccountStore()
+const scroll = ref(null)
+const search = emailStore.mailboxSearch('trash')
+watch([() => search.searchParams, () => accountStore.currentAccountId,
+  () => accountStore.currentAccount.allReceive], () => scroll.value?.refreshList())
+
+onMounted(() => {
+  emailStore.trashScroll = scroll
 })
 
-watch(() => [accountStore.currentAccountId, accountStore.currentAccount.allReceive], () => {
-  trashScroll.value.refreshList()
-})
-
-function changeTimeSort() {
-  params.timeSort = params.timeSort ? 0 : 1
-  trashScroll.value.refreshList()
-}
-
-function jumpContent(email) {
-  emailStore.contentData.email = email
-  emailStore.contentData.delType = 'trash'
-  emailStore.contentData.showUnread = false
-  emailStore.contentData.showStar = false
-  emailStore.contentData.showReply = false
-  router.push('/message')
-}
-
-function getEmailList(emailId, size) {
+// 摘要和完整邮件共用同一组分页参数，确保两次请求从相同位置开始。
+function getEmailList(emailId, size, createTime) {
+  const params = search.searchParams
   const accountId = accountStore.currentAccountId
   const allReceive = accountStore.currentAccount.allReceive
-  return trashList(accountId, allReceive, emailId, params.timeSort, size).then(data => {
-    data.latestEmail.reqAccountId = accountId
-    data.latestEmail.allReceive = allReceive
-    return data
-  })
+  return emailStore.fetchList(full => emailList({folder: 'trash', accountId, allReceive, emailId, size, full, createTime}, params))
+}
+
+// 详情页根据来源提供恢复操作，并在回收站内同步星标。
+function jumpContent(email) {
+  emailStore.contentData = {
+    email: emailStore.toContentEmail(email),
+    delType: 'trash',
+    showStar: true,
+    showReply: false,
+    showUnread: true
+  }
+  router.push({name: 'content', params: {mailbox: 'trash'}})
 }
 </script>
-
-<style scoped>
-.icon {
-  cursor: pointer;
-}
-</style>

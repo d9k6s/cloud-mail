@@ -1,6 +1,6 @@
 import orm from '../entity/orm';
 import { att } from '../entity/att';
-import { and, eq, isNull, inArray, desc } from 'drizzle-orm';
+import { and, eq, isNull, inArray, desc, sql } from 'drizzle-orm';
 import r2Service from './r2-service';
 import constant from '../const/constant';
 import fileUtils from '../utils/file-utils';
@@ -8,8 +8,11 @@ import { attConst } from '../const/entity-const';
 import { parseHTML } from 'linkedom';
 import domainUtils from '../utils/domain-uitls';
 import settingService from "./setting-service";
+import proxyService from './proxy-service';
+import { ATT_CACHE_CONTROL, isDangerousAttType, isSafeInlineAtt } from '../utils/att-headers';
 
 const SAFE_INLINE_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const outsideQuarantine = sql`NOT EXISTS (SELECT 1 FROM email WHERE email_id = ${att.emailId} AND folder_id < 0)`;
 const safeFilename = value => String(value || 'attachment')
 	.replace(/[\r\n"\\/\x00-\x1F\x7F]/g, '_')
 	.slice(0, 180) || 'attachment';
@@ -46,6 +49,7 @@ const attService = {
 		return orm(c).select().from(att).where(
 			and(
 				eq(att.emailId, emailId),
+				outsideQuarantine,
 				eq(att.userId, userId),
 				eq(att.type, attConst.type.ATT),
 				isNull(att.contentId)
@@ -87,20 +91,30 @@ const attService = {
 				imageDataList.push(attData);
 			}
 
+			// TinyMCE 可能把路径收成 ../attachments 或 /attachments
+			const proxyUrl = proxyService.fromProxyPath(src);
+			if (proxyUrl) {
+				img.setAttribute('src', proxyUrl);
+			}
+
+			const attKey = this.fromAttSrc(src);
+			const ossDomain = domainUtils.toOssDomain(r2Domain);
+			const fromOss = ossDomain && src && src.startsWith(ossDomain);
+
 			//邮件正文站内图片转cid附件
-			if (src && (src.startsWith(domainUtils.toOssDomain(r2Domain)) || src.startsWith('attachments/'))) {
+			if (fromOss || attKey) {
 
 				const cid = crypto.randomUUID().replace(/-/g, '')
 				img.setAttribute('src', 'cid:' + cid);
 
 				const attData = {};
 
-				if (src.startsWith(domainUtils.toOssDomain(r2Domain))) {
-					attData.key = src.replace(domainUtils.toOssDomain(r2Domain) + '/','');
+				if (fromOss) {
+					attData.key = src.replace(ossDomain + '/','');
 				}
 
-				if (src.startsWith('attachments/')) {
-					attData.key = src;
+				if (attKey) {
+					attData.key = attKey;
 				}
 
 				attData.contentId = cid;
@@ -190,9 +204,13 @@ const attService = {
 				continue;
 			}
 			await r2Service.putObj(c, attData.key, attData.buff, {
-				contentType: attData.mimeType,
-				cacheControl: `max-age=259200`,
-				contentDisposition: `inline;filename=${attData.filename}`
+				contentType: isDangerousAttType(attData.mimeType)
+					? 'application/octet-stream'
+					: attData.mimeType,
+				cacheControl: ATT_CACHE_CONTROL,
+				contentDisposition: isSafeInlineAtt(attData.mimeType)
+					? `inline;filename="${safeFilename(attData.filename)}"`
+					: `attachment;filename="${safeFilename(attData.filename)}"`
 			});
 			delete attData.buff;
 		}
@@ -247,7 +265,11 @@ const attService = {
 		const delKeyList = attListResult.flatMap(r => r.results ? r.results.map(row => row.key) : []);
 
 		if (delKeyList.length > 0) {
-			await this.batchDelete(c, delKeyList);
+			try {
+				await this.batchDelete(c, delKeyList);
+			} catch (e) {
+				console.error('删除附件文件失败：', e);
+			}
 		}
 
 	},
@@ -272,11 +294,16 @@ const attService = {
 		if (!keys || keys.length === 0) {
 			return []
 		}
-		return orm(c).select().from(att).where(and(inArray(att.key, keys), eq(att.userId, userId))).orderBy(desc(att.attId)).groupBy(att.key).all();
+		return orm(c).select().from(att).where(and(inArray(att.key, keys), eq(att.userId, userId), outsideQuarantine)).orderBy(desc(att.attId)).groupBy(att.key).all();
+	},
+
+	fromAttSrc(src) {
+		const match = String(src || '').match(/^(?:\.\.\/|\/)?(?:api\/oss\/)?(attachments\/[^?#]+)(?:[?#].*)?$/);
+		return match?.[1] || null;
 	},
 
 	selectAuthorizedByKey(c, key, userId, allowAll = false) {
-		const conditions = [eq(att.key, key)];
+		const conditions = [eq(att.key, key), outsideQuarantine];
 		if (!allowAll) conditions.push(eq(att.userId, userId));
 		return orm(c).select().from(att).where(and(...conditions)).orderBy(desc(att.attId)).limit(1).get();
 	}

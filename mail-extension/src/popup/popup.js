@@ -1,4 +1,4 @@
-import { apiRequest, clearSession, getSession, login } from '../api.js';
+import { apiRequest, clearSession, getSession, login, SESSION_KEY } from '../api.js';
 import { deleteSelectedEmails } from './mail-selection.js';
 
 const $ = selector => document.querySelector(selector);
@@ -9,7 +9,15 @@ let currentEmailId = null;
 let visibleMail = [];
 let canDeleteMail = false;
 let deletingSelection = false;
+let mailRequest = 0;
+let activeDeviceId = null;
+let refreshPending = false;
 const selectedEmailIds = new Set();
+
+function mailSubject(email) {
+  const warning = ['spam', 'fraud', 'suspect'].includes(email.risk) ? `[${t('mailRisk')}] ` : '';
+  return warning + (email.subject || t('noSubject'));
+}
 
 function localize() {
   document.documentElement.lang = chrome.i18n.getUILanguage();
@@ -77,10 +85,13 @@ async function loadAccounts() {
   $('#compose-account').replaceChildren(...options);
 }
 
-function renderMailList(list) {
+function renderMailList(list, preserveSelection) {
   const container = $('#mail-list');
   visibleMail = [...list].reverse();
-  selectedEmailIds.clear();
+  if (!preserveSelection) selectedEmailIds.clear();
+  for (const emailId of selectedEmailIds) {
+    if (!visibleMail.some(email => Number(email.emailId) === emailId)) selectedEmailIds.delete(emailId);
+  }
   container.replaceChildren(...visibleMail.map(email => {
     const row = document.createElement('div');
     row.className = `mail-row${email.unread === 0 ? ' unread' : ''}`;
@@ -91,6 +102,8 @@ function renderMailList(list) {
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.className = 'mail-select';
+      checkbox.checked = selectedEmailIds.has(Number(email.emailId));
+      row.classList.toggle('selected', checkbox.checked);
       checkbox.setAttribute('aria-label', `${t('selectEmail')}: ${email.subject || t('noSubject')}`);
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) selectedEmailIds.add(Number(email.emailId));
@@ -119,7 +132,7 @@ function renderMailList(list) {
 
     const subject = document.createElement('span');
     subject.className = 'mail-subject';
-    subject.textContent = email.subject || t('noSubject');
+    subject.textContent = mailSubject(email);
     const mailbox = document.createElement('span');
     mailbox.className = 'mail-account';
     mailbox.textContent = email.accountEmail;
@@ -132,18 +145,39 @@ function renderMailList(list) {
   updateSelectionControls();
 }
 
-async function loadMail() {
+async function loadMail(preserveSelection = false) {
+  const request = ++mailRequest;
   const accountId = $('#account-select').value;
   const query = accountId ? `&accountId=${encodeURIComponent(accountId)}` : '';
   const data = await apiRequest(`/extension/sync?cursor=0&size=50${query}`);
-  renderMailList(data.list);
+  if (request === mailRequest && accountId === $('#account-select').value) {
+    renderMailList(data.list, preserveSelection);
+  }
   return data;
 }
+
+function refreshInbox() {
+  refreshPending = deletingSelection;
+  if (!refreshPending) loadMail(true).catch(error => showStatus(error.message, true));
+}
+
+chrome.runtime.onMessage.addListener(message => {
+  if (message?.type === 'mail-updated' && message.deviceId === activeDeviceId) refreshInbox();
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes[SESSION_KEY] || !activeDeviceId) return;
+  if (changes[SESSION_KEY].newValue?.deviceId !== activeDeviceId) {
+    activeDeviceId = null;
+    mailRequest++;
+    showView(false);
+  }
+});
 
 async function openDetail(emailId) {
   const email = await apiRequest(`/extension/emails/${emailId}`);
   currentEmailId = email.emailId;
-  $('#detail-subject').textContent = email.subject || t('noSubject');
+  $('#detail-subject').textContent = mailSubject(email);
   $('#detail-sender').textContent = `${t('from')}: ${email.name || ''} <${email.sendEmail || ''}>`;
   $('#detail-mailbox').textContent = `${t('to')}: ${email.accountEmail}`;
   $('#detail-time').textContent = formatTime(email.createTime);
@@ -188,6 +222,7 @@ async function initializeApp() {
   showView(true);
   $('#selection-toolbar').classList.toggle('hidden', !canDeleteMail);
   await loadAccounts();
+  activeDeviceId = session.deviceId;
   await loadMail();
   const push = await chrome.runtime.sendMessage({ type: 'session-ready' });
   $('#push-status').textContent = push?.available ? t('enabled') : t('notConfigured');
@@ -276,6 +311,7 @@ $('#delete-selected').addEventListener('click', async () => {
     showStatus(error.message, true);
   } finally {
     deletingSelection = false;
+    if (refreshPending) refreshInbox();
     $$('.mail-select').forEach(checkbox => { checkbox.disabled = false; });
     updateSelectionControls();
   }
@@ -331,7 +367,7 @@ $('#logout-button').addEventListener('click', async () => {
   } catch (error) {
     console.warn(error);
   }
-  await clearSession();
+  await clearSession(session?.deviceId);
   showView(false);
 });
 
@@ -343,6 +379,6 @@ getSession().then(session => {
   if (!session) return showView(false);
   initializeApp().catch(async error => {
     showStatus(error.message, true);
-    if (error.code === 401) { await clearSession(); showView(false); }
+    if (error.code === 401) { await clearSession(session.deviceId); showView(false); }
   });
 });

@@ -1,4 +1,5 @@
 {
+  "mailRisk": { "message": "可疑郵件" },
   "extensionName": { "message": "Cloud Mail 通知" },
   "extensionDescription": { "message": "顯示 Cloud Mail 信箱、即時來信通知並快速寄送郵件。" },
   "connectDescription": { "message": "連結您的 Cloud Mail 服務" },

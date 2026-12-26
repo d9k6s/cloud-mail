@@ -5,10 +5,11 @@ import { resolve } from 'node:path';
 import { buildPackage } from '../scripts/package.mjs';
 
 test('builds a runtime-only Chrome extension package', async () => {
-  const result = await buildPackage();
+  const result = await buildPackage({ test: true });
   const entries = (await readdir(result.packageRoot)).sort();
 
   assert.deepEqual(entries, ['_locales', 'icons', 'manifest.json', 'src']);
+  await access(resolve(result.packageRoot, 'src/realtime.js'));
   assert.equal(
     JSON.parse(await readFile(resolve(result.packageRoot, 'manifest.json'), 'utf8')).version,
     result.version

@@ -3,9 +3,12 @@ import app from '../hono/hono';
 import attService from '../service/att-service';
 import userContext from '../security/user-context';
 import BizError from '../error/biz-error';
+import proxyService from '../service/proxy-service';
 
 const SAFE_INLINE_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const safeFilename = value => String(value || 'attachment').replace(/[\r\n"\\/\x00-\x1F\x7F]/g, '_').slice(0, 180) || 'attachment';
+
+app.get('/proxy', c => proxyService.fetchImage(c, new URL(c.req.url).searchParams));
 
 app.get('/oss/*', async (c) => {
 	const key = c.req.path.split('/oss/')[1];

@@ -11,6 +11,20 @@ app.post('/oauth/linuxDo/login', async (c) => {
 	return c.json(result.ok(loginInfo))
 });
 
+app.post('/oauth/github/login', async (c) => {
+	const loginInfo = await oauthService.githubLogin(c, await readJsonBody(c));
+	if (loginInfo.token) setSessionCookie(c, loginInfo.token);
+	delete loginInfo.token;
+	return c.json(result.ok(loginInfo))
+});
+
+app.post('/oauth/google/login', async (c) => {
+	const loginInfo = await oauthService.googleLogin(c, await readJsonBody(c));
+	if (loginInfo.token) setSessionCookie(c, loginInfo.token);
+	delete loginInfo.token;
+	return c.json(result.ok(loginInfo))
+});
+
 app.put('/oauth/bindUser', async (c) => {
 	const loginInfo = await oauthService.bindUser(c, await readJsonBody(c));
 	setSessionCookie(c, loginInfo.token);

@@ -36,6 +36,7 @@ export const permConst = {
 }
 
 export const emailConst = {
+	TRASH: 2,
 	type: {
 		SEND: 1,
 		RECEIVE: 0
@@ -102,6 +103,7 @@ export const settingConst = {
 	loginVerify: {
 		OPEN: 0,
 		CLOSE: 1,
+		COUNT: 2,
 	},
 	addEmailVerify: {
 		OPEN: 0,
@@ -113,6 +115,10 @@ export const settingConst = {
 		CLOSE: 1,
 	},
 	tgBotStatus: {
+		OPEN: 0,
+		CLOSE: 1,
+	},
+	webhookStatus: {
 		OPEN: 0,
 		CLOSE: 1,
 	},
@@ -136,6 +142,10 @@ export const settingConst = {
 		OPEN: 0,
 		CLOSE: 1
 	},
+	syncDelete: {
+		OPEN: 0,
+		CLOSE: 1
+	},
 	authRefresh: {
 		OPEN: 1,
 		CLOSE: 0
@@ -145,6 +155,7 @@ export const settingConst = {
 export const verifyRecordType = {
 	REG: 0,
 	ADD: 1,
+	LOGIN: 2,
 }
 
 

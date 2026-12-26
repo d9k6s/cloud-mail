@@ -1,5 +1,8 @@
 <template>
-  <div id="login-box" :style=" background ? 'background: var(--el-bg-color)' : ''" v-loading="oauthLoading" :element-loading-text="$t('loginLoading')">
+  <div id="login-box" :style=" background ? 'background: var(--el-bg-color)' : ''">
+    <div class="oauth-loading" :class="oauthLoading ? 'loading-show' : 'loading-hide'">
+      <loading/>
+    </div>
     <div id="background-wrap" v-if="!settingStore.settings.background">
       <div class="x1 cloud"></div>
       <div class="x2 cloud"></div>
@@ -15,7 +18,7 @@
         <span class="form-desc" v-else>{{ $t('regTitle') }}</span>
         <div v-show="show === 'login'">
           <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="form.email"
-                    type="text" :placeholder="$t('emailAccount')" autocomplete="off">
+                    type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="submit">
             <template #append v-if="!hideLoginDomain">
               <div @click.stop="openSelect">
                 <el-select
@@ -39,26 +42,26 @@
               </div>
             </template>
           </el-input>
-          <el-input v-model="form.password" :placeholder="$t('password')" type="password" autocomplete="off">
+          <el-input v-model="form.password" :placeholder="$t('password')" type="password" autocomplete="off" @keyup.enter="submit">
           </el-input>
-          <TurnstileWidget
-              v-if="loginVerifyEnabled"
-              ref="loginTurnstile"
-              class="login-turnstile"
-              :site-key="settingStore.settings.siteKey"
-              @verified="onLoginTurnstileVerified"
-              @error="onLoginTurnstileError"
-          />
+          <div id="login-turnstile">
+            <div v-if="show === 'login' && verifyShow" class="auth-turnstile">
+              <div ref="loginTurnstileContainer" :key="turnstileContainerKey"></div>
+              <span class="turnstile-error" v-if="botJsError">{{ $t('verifyModuleFailed', {action: $t('loginBtn')}) }}</span>
+            </div>
+          </div>
           <el-button class="btn" type="primary" @click="submit" :loading="loginLoading"
           >{{ $t('loginBtn') }}
           </el-button>
-          <el-button class="btn" v-if="settingStore.settings.linuxdoSwitch"  style="margin-top: 10px"  @click="linuxDoLogin">
-            <el-avatar src="/image/linuxdo.webp" :size="18" style="margin-right: 10px" />LinuxDo
+          <el-button v-for="p in oauthProviders" :key="p.key" class="btn" style="margin-top: 10px" @click="oauthLogin(p.key)">
+            <el-avatar v-if="p.iconType === 'image'" :src="p.icon" :size="18" style="margin-right: 10px" />
+            <Icon v-else :icon="p.icon" width="18" height="18" style="margin-right: 10px" />
+            {{ p.label }}
           </el-button>
         </div>
         <div v-show="show !== 'login'">
           <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="registerForm.email" type="text" :placeholder="$t('emailAccount')"
-                    autocomplete="off">
+                    autocomplete="off" @keyup.enter="submitRegister">
             <template #append v-if="!hideLoginDomain">
               <div @click.stop="openSelect">
                 <el-select
@@ -82,28 +85,26 @@
               </div>
             </template>
           </el-input>
-          <el-input v-model="registerForm.password" :placeholder="$t('password')" type="password" autocomplete="off"/>
+          <el-input v-model="registerForm.password" :placeholder="$t('password')" type="password" autocomplete="off" @keyup.enter="submitRegister"/>
           <el-input v-model="registerForm.confirmPassword" :placeholder="$t('confirmPwd')" type="password"
-                    autocomplete="off"/>
+                    autocomplete="off" @keyup.enter="submitRegister"/>
           <el-input v-if="settingStore.settings.regKey === 0" v-model="registerForm.code" :placeholder="$t('regKey')"
-                    type="text" autocomplete="off"/>
+                    type="text" autocomplete="off" @keyup.enter="submitRegister"/>
           <el-input v-if="settingStore.settings.regKey === 2" v-model="registerForm.code"
-                    :placeholder="$t('regKeyOptional')" type="text" autocomplete="off"/>
-          <div v-show="verifyShow"
-               class="register-turnstile"
-               :data-sitekey="settingStore.settings.siteKey"
-               data-callback="onTurnstileSuccess"
-               data-error-callback="onTurnstileError"
-               data-after-interactive-callback="loadAfter"
-               data-before-interactive-callback="loadBefore"
-          >
-            <span style="font-size: 12px;color: #F56C6C" v-if="botJsError">{{ $t('verifyModuleFailed') }}</span>
+                    :placeholder="$t('regKeyOptional')" type="text" autocomplete="off" @keyup.enter="submitRegister"/>
+          <div id="register-turnstile">
+            <div v-if="show === 'register' && verifyShow" class="auth-turnstile">
+              <div ref="registerTurnstileContainer" :key="turnstileContainerKey"></div>
+              <span class="turnstile-error" v-if="botJsError">{{ $t('verifyModuleFailed', {action: $t('regBtn')}) }}</span>
+            </div>
           </div>
           <el-button class="btn" style="margin: 0" type="primary" @click="submitRegister" :loading="registerLoading"
           >{{ $t('regBtn') }}
           </el-button>
-          <el-button v-if="settingStore.settings.linuxdoSwitch" class="btn" style="margin-top: 10px"  @click="linuxDoLogin">
-            <el-avatar src="/image/linuxdo.webp" :size="18" style="margin-right: 10px" />LinuxDo
+          <el-button v-for="p in oauthProviders" :key="p.key" class="btn" style="margin-top: 10px" @click="oauthLogin(p.key)">
+            <el-avatar v-if="p.iconType === 'image'" :src="p.icon" :size="18" style="margin-right: 10px" />
+            <Icon v-else :icon="p.icon" width="18" height="18" style="margin-right: 10px" />
+            {{ p.label }}
           </el-button>
         </div>
         <template v-if="settingStore.settings.register === 0">
@@ -114,9 +115,9 @@
         </template>
       </div>
     </div>
-    <el-dialog class="bind-dialog" v-model="showBindForm" :title="$t('bindEmailTitle')">
+    <el-dialog class="bind-dialog" v-model="showBindForm"  title="注册邮箱" >
       <div class="bind-container">
-        <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="bindForm.email" type="text" :placeholder="$t('emailAccount')" autocomplete="off">
+        <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="bindForm.email" type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="bind">
           <template #append v-if="!hideLoginDomain">
             <div @click.stop="openSelect">
               <el-select
@@ -140,11 +141,11 @@
           </template>
         </el-input>
         <el-input v-if="settingStore.settings.regKey === 0" v-model="bindForm.code" :placeholder="$t('regKey')"
-                  type="text" autocomplete="off"/>
+                  type="text" autocomplete="off" @keyup.enter="bind"/>
         <el-input v-if="settingStore.settings.regKey === 2" v-model="bindForm.code"
-                  :placeholder="$t('regKeyOptional')" type="text" autocomplete="off"/>
+                  :placeholder="$t('regKeyOptional')" type="text" autocomplete="off" @keyup.enter="bind"/>
         <el-button class="btn" type="primary" @click="bind" :loading="bindLoading"
-        >{{ $t('bind') }}
+        >绑定
         </el-button>
       </div>
     </el-dialog>
@@ -156,26 +157,22 @@
 
 <script setup>
 import router from "@/router";
-import {computed, nextTick, reactive, ref} from "vue";
+import {computed, nextTick, onBeforeUnmount, reactive, ref, watch} from "vue";
 import {login} from "@/request/login.js";
 import {register} from "@/request/login.js";
 import {websiteConfig} from "@/request/setting.js";
 import {isEmail} from "@/utils/verify-utils.js";
 import {useSettingStore} from "@/store/setting.js";
-import {useAccountStore} from "@/store/account.js";
-import {useUserStore} from "@/store/user.js";
 import {useUiStore} from "@/store/ui.js";
 import {Icon} from "@iconify/vue";
 import {cvtR2Url} from "@/utils/convert.js";
-import {loginUserInfo} from "@/request/my.js";
-import {permsToRouter} from "@/perm/perm.js";
+import {initUser} from '@/init/init.js'
 import {useI18n} from "vue-i18n";
-import {oauthBindUser, oauthLinuxDoLogin} from "@/request/ouath.js";
-import TurnstileWidget from "@/components/turnstile-widget/index.vue";
+import {oauthBindUser, oauthLinuxDoLogin, oauthGithubLogin, oauthGoogleLogin} from "@/request/ouath.js";
+import {reloadTurnstileScript} from "@/utils/turnstile-script.js";
+import loading from "@/components/loading/index.vue";
 
 const {t} = useI18n();
-const accountStore = useAccountStore();
-const userStore = useUserStore();
 const uiStore = useUiStore();
 const settingStore = useSettingStore();
 const loginLoading = ref(false)
@@ -183,8 +180,17 @@ const bindLoading = ref(false)
 const oauthLoading = ref(false);
 const showBindForm = ref(false);
 const show = ref('login')
-const loginTurnstile = ref(null)
-const loginVerifyToken = ref('')
+
+const oauthKeys = ['linuxdo', 'github', 'google']
+
+const oauthProviders = computed(() => {
+  const allProviders = [
+    { key: 'google', label: 'Google', icon: 'devicon:google', iconType: 'iconify' },
+    { key: 'github', label: 'GitHub', icon: 'codicon:github-inverted', iconType: 'iconify' },
+    { key: 'linuxdo', label: 'LinuxDo', icon: '/image/linuxdo.webp', iconType: 'image' },
+  ]
+  return allProviders.filter(p => settingStore.settings[p.key + 'Switch'] === 0)
+})
 
 const bindForm = reactive({
   email: '',
@@ -211,36 +217,84 @@ suffix.value = domainList[0]
 const verifyShow = ref(false)
 let verifyToken = ''
 let turnstileId = null
-let botJsError = ref(false)
-let verifyErrorCount = 0
+const botJsError = ref(false)
+let turnstileLoading = false
+const loginTurnstileContainer = ref(null)
+const registerTurnstileContainer = ref(null)
+const turnstileContainer = computed(() => show.value === 'login' ? loginTurnstileContainer.value : registerTurnstileContainer.value)
+const turnstileContainerKey = ref(0)
 
-window.onTurnstileSuccess = (token) => {
-  verifyToken = token;
-};
-
-window.onTurnstileError = (e) => {
-  if (verifyErrorCount >= 4) {
-    return
-  }
-  verifyErrorCount++
-  console.warn('人机验加载失败', e)
-  setTimeout(() => {
-    nextTick(() => {
-      if (!turnstileId) {
-        turnstileId = window.turnstile.render('.register-turnstile')
-      } else {
-        window.turnstile.reset(turnstileId);
-      }
-    })
-  }, 1500)
-};
-
-window.loadAfter = (e) => {
-  console.log('loadAfter')
+function clearTurnstile() {
+  if (turnstileId !== null) window.turnstile?.remove(turnstileId)
+  turnstileId = null
+  verifyShow.value = false
+  botJsError.value = false
+  verifyToken = ''
 }
 
-window.loadBefore = (e) => {
-  console.log('loadBefore')
+watch(show, clearTurnstile)
+onBeforeUnmount(clearTurnstile)
+
+function renderTurnstile(api, container) {
+  turnstileId = api.render(container, {
+    sitekey: settingStore.settings.siteKey,
+    size: 'flexible',
+    callback: (token) => {
+      if (turnstileContainer.value !== container) return
+      verifyToken = token
+      botJsError.value = false
+    },
+    'expired-callback': () => {
+      if (turnstileContainer.value === container) verifyToken = ''
+    },
+    'error-callback': () => {
+      if (turnstileContainer.value !== container) return true
+      verifyToken = ''
+      botJsError.value = true
+      return true
+    }
+  })
+}
+
+async function showTurnstile() {
+  if (turnstileLoading) return
+  verifyToken = ''
+  botJsError.value = false
+  verifyShow.value = true
+  turnstileLoading = true
+  await nextTick()
+  let container = turnstileContainer.value
+  try {
+    if (!container) return
+    if (turnstileId !== null) {
+      window.turnstile.reset(turnstileId)
+    } else {
+      renderTurnstile(window.turnstile, container)
+    }
+  } catch (error) {
+    if (turnstileContainer.value !== container) return
+    turnstileId = null
+    turnstileContainerKey.value++
+    await nextTick()
+    container = turnstileContainer.value
+    try {
+      if (!container) return
+      const api = await reloadTurnstileScript()
+      if (turnstileContainer.value === container) renderTurnstile(api, container)
+    } catch (error) {
+      if (turnstileContainer.value === container) botJsError.value = true
+      console.warn('Turnstile recovery failed', error)
+    }
+  } finally {
+    turnstileLoading = false
+  }
+}
+
+function needsTurnstile(mode, open) {
+  if (verifyToken || (mode !== 0 && !(mode === 2 && open))) return false
+  if (!verifyShow.value || botJsError.value) showTurnstile()
+  else if (!turnstileLoading) ElMessage({message: t('botVerifyMsg'), type: 'error', plain: true})
+  return true
 }
 
 const loginOpacity = computed(() => {
@@ -249,15 +303,6 @@ const loginOpacity = computed(() => {
 })
 
 const hideLoginDomain = computed(() => settingStore.settings.loginDomain === 1)
-const loginVerifyEnabled = computed(() => settingStore.settings.loginVerify === 0)
-
-function onLoginTurnstileVerified(token) {
-  loginVerifyToken.value = token
-}
-
-function onLoginTurnstileError(error) {
-  console.warn('Turnstile login verification failed to load', error)
-}
 
 const background = computed(() => {
 
@@ -281,85 +326,83 @@ const getEmailName = (email) => {
   return email.split('@')[0]
 }
 
-const OAUTH_STATE_KEY = 'linuxdo_oauth_state'
-const OAUTH_VERIFIER_KEY = 'linuxdo_oauth_verifier'
-
-function randomBase64Url(byteLength = 32) {
-  const bytes = new Uint8Array(byteLength)
-  crypto.getRandomValues(bytes)
+function base64Url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_')
 }
 
-async function sha256Base64Url(value) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
-  return btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_')
-}
-
-async function linuxDoLogin() {
-  const clientId = settingStore.settings.linuxdoClientId
-  const state = randomBase64Url()
-  const codeVerifier = randomBase64Url(48)
-  sessionStorage.setItem(OAUTH_STATE_KEY, state)
-  sessionStorage.setItem(OAUTH_VERIFIER_KEY, codeVerifier)
+async function oauthLogin(provider) {
+  const clientId = settingStore.settings[provider + 'ClientId']
+  const redirectUri = (provider === 'linuxdo' && settingStore.settings.linuxdoCallbackUrl) || window.location.origin + '/login'
+  const state = base64Url(crypto.getRandomValues(new Uint8Array(32)))
+  const codeVerifier = base64Url(crypto.getRandomValues(new Uint8Array(48)))
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier))
+  sessionStorage.setItem('oauthState', state)
+  sessionStorage.setItem('oauthVerifier', codeVerifier)
+  sessionStorage.setItem('oauthProvider', provider)
+  const authorizeUrls = {
+    linuxdo: 'https://connect.linux.do/oauth2/authorize',
+    github: 'https://github.com/login/oauth/authorize',
+    google: 'https://accounts.google.com/o/oauth2/v2/auth',
+  }
   const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: settingStore.settings.linuxdoCallbackUrl,
-    response_type: 'code',
-    scope: 'openid profile email',
-    state,
-    code_challenge: await sha256Base64Url(codeVerifier),
-    code_challenge_method: 'S256'
+    client_id: clientId, redirect_uri: redirectUri, response_type: 'code', state,
+    scope: provider === 'github' ? 'user:email' : 'openid profile email',
+    code_challenge: base64Url(new Uint8Array(digest)), code_challenge_method: 'S256'
   })
-  window.location.href = `https://connect.linux.do/oauth2/authorize?${params}`
+  window.location.href = `${authorizeUrls[provider]}?${params}`
 }
 
-linuxDoGetUser();
+const loginFns = {
+  linuxdo: oauthLinuxDoLogin,
+  github: oauthGithubLogin,
+  google: oauthGoogleLogin,
+}
 
-async function linuxDoGetUser() {
+oauthGetUser();
+
+async function oauthGetUser() {
 
   const params = new URLSearchParams(window.location.search)
   const code = params.get('code')
-  const state = params.get('state')
-  const cleanUrl = window.location.origin + window.location.pathname
-  window.history.replaceState({}, '', cleanUrl)
+  if (!code) return
+  const provider = sessionStorage.getItem('oauthProvider')
+  const expectedState = sessionStorage.getItem('oauthState')
+  const codeVerifier = sessionStorage.getItem('oauthVerifier')
+  sessionStorage.removeItem('oauthState')
+  sessionStorage.removeItem('oauthVerifier')
+  sessionStorage.removeItem('oauthProvider')
+  window.history.replaceState({}, '', window.location.origin + window.location.pathname)
 
-  if (code) {
+  if (!oauthKeys.includes(provider) || !codeVerifier || !expectedState || params.get('state') !== expectedState) {
+    ElMessage({ message: t('oauthStateInvalid'), type: 'error', plain: true })
+    return
+  }
+  oauthLoading.value = true
+  loginFns[provider](code, codeVerifier).then(data => {
 
-    const expectedState = sessionStorage.getItem(OAUTH_STATE_KEY)
-    const codeVerifier = sessionStorage.getItem(OAUTH_VERIFIER_KEY)
-    sessionStorage.removeItem(OAUTH_STATE_KEY)
-    sessionStorage.removeItem(OAUTH_VERIFIER_KEY)
+    bindForm.bindGrant = data.bindGrant;
 
-    if (!state || !expectedState || state !== expectedState || !codeVerifier) {
-      ElMessage({ message: t('oauthStateInvalid'), type: 'error', plain: true })
-      return
+    if (data.bindGrant) {
+      showBindForm.value = true
+      oauthLoading.value = false
+      ElMessage({
+        message: t('oauthBindRequired'),
+        type: 'warning',
+        duration: 4000,
+        plain: true,
+      })
+      return;
     }
 
-    oauthLoading.value = true
-    oauthLinuxDoLogin(code, codeVerifier).then(data => {
-
-      bindForm.bindGrant = data.bindGrant;
-
-      if (data.bindGrant) {
-        showBindForm.value = true
-        oauthLoading.value = false
-        ElMessage({
-          message: t('oauthBindRequired'),
-          type: 'warning',
-          duration: 4000,
-          plain: true,
-        })
-        return;
-      }
-
-      saveSession();
-    }).catch(() => {
-      oauthLoading.value = false
-    })
-  }
+    return saveSession()
+  }).catch(() => {
+    oauthLoading.value = false
+  })
 }
 
 function bind() {
+
+  if (bindLoading.value) return
 
   if (!bindForm.email) {
     ElMessage({
@@ -410,13 +453,15 @@ function bind() {
 
   bindLoading.value = true
   oauthBindUser(form).then(() => {
-    saveSession()
+    return saveSession()
   }).catch(() => {
     bindLoading.value = false
   })
 }
 
 const submit = () => {
+
+  if (loginLoading.value) return
 
   if (!form.email) {
     ElMessage({
@@ -447,35 +492,23 @@ const submit = () => {
     return
   }
 
-  if (loginVerifyEnabled.value && !loginVerifyToken.value) {
-    ElMessage({
-      message: t('botVerifyMsg'),
-      type: 'error',
-      plain: true
-    })
-    return
-  }
+  const {loginVerify, loginVerifyOpen} = settingStore.settings
+  if (needsTurnstile(loginVerify, loginVerifyOpen)) return
 
+  const token = verifyToken
   loginLoading.value = true
-  login(email, form.password, loginVerifyToken.value).then(async () => {
-    await saveSession()
-  }).catch(() => {
-    loginTurnstile.value?.reset()
+  login(email, form.password, token).then(saveSession).catch(res => {
+    if (res.code === 400) settingStore.settings.loginVerifyOpen = true
+    if (show.value === 'login' && (token || res.code === 400)) showTurnstile()
   }).finally(() => {
     loginLoading.value = false
   })
 }
 
 async function saveSession() {
+  localStorage.setItem('sessionChanged', String(Date.now()))
   refreshWebsiteConfig()
-  const user = await loginUserInfo();
-  accountStore.currentAccountId = user.account.accountId;
-  accountStore.currentAccount = user.account;
-  userStore.user = user;
-  const routers = permsToRouter(user.permKeys);
-  routers.forEach(routerData => {
-    router.addRoute('layout', routerData);
-  });
+  await initUser()
   await router.replace({name: 'layout'})
   uiStore.showNotice()
   oauthLoading.value = false;
@@ -497,6 +530,8 @@ function refreshWebsiteConfig() {
 
 
 function submitRegister() {
+
+  if (registerLoading.value) return
 
   if (!registerForm.email) {
     ElMessage({
@@ -571,30 +606,8 @@ function submitRegister() {
 
   }
 
-  if (!verifyToken && (settingStore.settings.registerVerify === 0 || (settingStore.settings.registerVerify === 2 && settingStore.settings.regVerifyOpen))) {
-    if (!verifyShow.value) {
-      verifyShow.value = true
-      nextTick(() => {
-        if (!turnstileId) {
-          try {
-            turnstileId = window.turnstile.render('.register-turnstile')
-          } catch (e) {
-            botJsError.value = true
-            console.log('人机验证js加载失败')
-          }
-        } else {
-          window.turnstile.reset('.register-turnstile')
-        }
-      })
-    } else if (!botJsError.value) {
-      ElMessage({
-        message: t('botVerifyMsg'),
-        type: "error",
-        plain: true
-      })
-    }
-    return;
-  }
+  const {registerVerify, regVerifyOpen} = settingStore.settings
+  if (needsTurnstile(registerVerify, regVerifyOpen)) return
 
   registerLoading.value = true
 
@@ -612,9 +625,7 @@ function submitRegister() {
     registerForm.confirmPassword = ''
     registerForm.code = ''
     registerLoading.value = false
-    verifyToken = ''
     settingStore.settings.regVerifyOpen = regVerifyOpen
-    verifyShow.value = false
     ElMessage({
       message: t('regSuccessMsg'),
       type: 'success',
@@ -624,19 +635,8 @@ function submitRegister() {
 
     registerLoading.value = false
 
-    if (res.code === 400) {
-      verifyToken = ''
-      settingStore.settings.regVerifyOpen = true
-      if (turnstileId) {
-        window.turnstile.reset(turnstileId)
-      } else {
-        nextTick(() => {
-          turnstileId = window.turnstile.render('.register-turnstile')
-        })
-      }
-      verifyShow.value = true
-
-    }
+    if (res.code === 400) settingStore.settings.regVerifyOpen = true
+    if (show.value === 'register' && (form.token || res.code === 400)) showTurnstile()
   });
 }
 
@@ -797,13 +797,13 @@ function submitRegister() {
   margin: 0;
 }
 
-.register-turnstile {
+.auth-turnstile {
   margin-bottom: 18px;
 }
 
-.login-turnstile {
-  min-height: 65px;
-  margin-bottom: 18px;
+.turnstile-error {
+  font-size: 12px;
+  color: var(--el-color-danger);
 }
 
 .select {
@@ -812,6 +812,7 @@ function submitRegister() {
   width: 100px;
   opacity: 0;
   pointer-events: none;
+  visibility: hidden;
 }
 
 .custom-style {
@@ -824,7 +825,32 @@ function submitRegister() {
 }
 
 
+.oauth-loading {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--loadding-background);
+  left: 0;
+  z-index: 20;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.loading-show {
+  transition: all 200ms ease 200ms;
+  opacity: 1;
+}
+
+.loading-hide {
+  pointer-events: none;
+  transition: var(--loading-hide-transition);
+  opacity: 0;
+}
+
 #login-box {
+  position: relative;
   background: linear-gradient(to bottom, #2980b9, #6dd5fa, #fff);
   font: 100% Arial, sans-serif;
   height: 100%;
