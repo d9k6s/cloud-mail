@@ -3,6 +3,7 @@ import emailService from './email-service';
 import permService from './perm-service';
 import userService from './user-service';
 import verifyUtils from '../utils/verify-utils';
+import { validateSubject } from '../utils/email-input-utils';
 import { emailConst, isDel } from '../const/entity-const';
 
 function positiveInteger(value, fallback = 0) {
@@ -142,8 +143,9 @@ const extensionMailService = {
 			throw new BizError('Email sending permission denied', 403);
 		}
 
+		const subject = validateSubject(params?.subject, 500);
 		const text = String(params?.text || '').slice(0, 100000);
-		const subject = String(params?.subject || '').slice(0, 500);
+		if (!text.trim()) throw new BizError('Email body is required', 400);
 		const content = `<p>${escapeHtml(text).replace(/\r?\n/g, '<br>')}</p>`;
 		return emailService.send(c, {
 			accountId,

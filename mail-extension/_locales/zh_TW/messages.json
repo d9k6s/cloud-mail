@@ -21,6 +21,7 @@
   "fromMailbox": { "message": "寄件信箱" },
   "recipients": { "message": "收件人" },
   "subject": { "message": "主旨" },
+  "composeRequired": { "message": "請填寫具體主旨及郵件內容，不能只填空白或回覆、轉寄前綴。" },
   "message": { "message": "內容" },
   "send": { "message": "寄出" },
   "pushStatus": { "message": "即時推播" },

@@ -16,6 +16,7 @@ import {toTinyMceLocale} from '@/i18n/locale.js'
 defineExpose({
   clearEditor,
   focus,
+  getText,
   getContent
 })
 
@@ -88,8 +89,7 @@ function initEditor() {
     statusbar: false,
     height: "100%",
     auto_focus: true,
-    //relative_urls: false,  //阻止 img标签域名和网站域名相同 自动把链接转换相对路径
-    //remove_script_host: false, // 阻止删除 URL 中的域名
+    convert_urls: false,
     forced_root_block: 'div',
     skin: `${uiStore.dark ? 'oxide-dark' : 'oxide'}`,
     content_css: `/tinymce/css/index.css,${uiStore.dark ? 'dark' : 'default'}`,
@@ -126,7 +126,7 @@ function initEditor() {
     branding: false,
     file_picker_types: 'image',
     image_dimensions: false,
-    image_description: false,
+    image_description: true,
     link_title: false,
     dialog_type: 'none',
     file_picker_callback: (callback, value, meta) => {
@@ -162,6 +162,10 @@ function focus() {
 
 function getContent() {
   return editor.value.getContent()
+}
+
+function getText() {
+  return editor.value.getContent({format: 'text'})
 }
 
 

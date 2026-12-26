@@ -91,23 +91,66 @@ describe('Web and extension mail APIs', () => {
 			INSERT INTO account(email, name, user_id, is_del)
 			SELECT email, 'Test', user_id, 0 FROM user WHERE email = 'admin@example.com'
 			RETURNING account_id, user_id`).first();
-		const send = (sendType, emailId) => api('/email/send', {
+		const send = (sendType, emailId, fields = {}) => api('/email/send', {
 			method: 'POST', headers,
 			body: JSON.stringify({ accountId, sendType, emailId, receiveEmail: ['extension@example.com'],
-				subject: 'Web send', text: 'local', content: '<p>local</p>', attachments: [] })
+				subject: 'Web send', text: 'local', content: '<p>local</p>', attachments: [], ...fields })
 		});
-		const original = await send('', 0);
-		expect(original).toMatchObject({ code: 200, data: [{ type: 1, userId: owner }] });
+		expect((await send('', 0, { subject: ' \u200b' })).code).toBe(400);
+		expect((await send('forward', 0, { subject: 'Fwd: ' })).code).toBe(400);
+		const original = await send('', 0, { subject: '  會議確認  ', text: '' });
+		expect(original).toMatchObject({ code: 200, data: [{ type: 1, userId: owner, subject: '會議確認', text: 'local' }] });
 		const id = original.data[0].emailId;
 		await env.db.prepare("UPDATE email SET message_id = 'local-message' WHERE email_id = ?").bind(id).run();
 		expect((await send('forward', 0)).code).toBe(200);
 		expect((await send('reply', id)).data[0].inReplyTo).toBe('local-message');
+		expect((await send('reply', id, { subject: 'Re:' })).code).toBe(400);
 		expect((await send('reply', 0)).code).toBe(400);
 		expect((await send('reply')).code).toBe(400);
 		const foreign = await env.db.prepare('SELECT email_id FROM email WHERE user_id != ? LIMIT 1').bind(owner).first();
 		expect((await send('reply', foreign.email_id)).code).not.toBe(200);
 		const saved = await env.db.prepare('SELECT count(*) AS total FROM email WHERE user_id = ? AND type = 1').bind(owner).first();
 		expect(saved.total).toBe(3);
+	});
+
+	it('checks extension subjects and sends escaped HTML and plain text together to local D1', async () => {
+		await env.db.prepare('UPDATE setting SET send = 0').run();
+		await env.kv.delete(KvConst.SETTING);
+		const { account_id: accountId, user_id: owner } = await env.db.prepare(`
+			INSERT INTO account(email, name, user_id, is_del)
+			SELECT email, 'Test', user_id, 0 FROM user WHERE email = 'admin@example.com'
+			RETURNING account_id, user_id`).first();
+		const send = (subject, text = 'A & B') => extensionMailService.send({ env }, owner, {
+			accountId, receiveEmail: ['extension@example.com'], subject, text
+		});
+		await expect(send('\u200b')).rejects.toMatchObject({ code: 400 });
+		await expect(send('字'.repeat(501))).rejects.toMatchObject({ code: 413 });
+		await expect(send('會議', ' ')).rejects.toMatchObject({ code: 400 });
+		const [saved] = await send(' 會議 ');
+		expect(saved).toMatchObject({ subject: '會議', text: 'A & B', content: '<p>A &amp; B</p>' });
+	});
+
+	it('keeps the Unicode subject and both bodies in Cloudflare and Resend single and batch requests', async () => {
+		const body = { subject: '會議確認 est-123456ab', text: '下午三點', html: '<p>下午三點</p>' };
+		const params = {
+			...body, name: 'Example', accountEmail: 'admin@example.com',
+			receiveEmail: ['one@example.org', 'two@example.org'], ccEmail: [], bccEmail: [], attachments: []
+		};
+		const send = vi.fn().mockResolvedValue({ messageId: 'local' });
+		await emailService.sendByCloudflareEmail({ env: { email: { send } } }, params);
+		expect(send).toHaveBeenCalledWith(expect.objectContaining(body));
+		const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ id: 'local' }));
+		try {
+			await emailService.sendByResend('local-test', params);
+			await emailService.sendBatchByResend('local-test', params);
+			expect(request).toHaveBeenCalledTimes(2);
+			const [single, batch] = request.mock.calls.map(([, options]) => JSON.parse(options.body));
+			expect(single).toMatchObject({ ...body, to: params.receiveEmail });
+			expect(batch).toMatchObject(params.receiveEmail.map(address => ({ ...body, to: [address] })));
+			expect(single.headers).toBeUndefined();
+		} finally {
+			request.mockRestore();
+		}
 	});
 
 	it('pages 50 large trash previews and loads one sanitized message with its attachments on demand', async () => {

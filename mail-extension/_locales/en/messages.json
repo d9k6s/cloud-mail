@@ -21,6 +21,7 @@
   "fromMailbox": { "message": "From mailbox" },
   "recipients": { "message": "Recipients" },
   "subject": { "message": "Subject" },
+  "composeRequired": { "message": "Enter a descriptive subject and message. A reply or forward prefix alone is not a subject." },
   "message": { "message": "Message" },
   "send": { "message": "Send" },
   "pushStatus": { "message": "Real-time push" },

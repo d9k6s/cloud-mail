@@ -24,6 +24,7 @@
 
 ## 網頁寄信、讀信與推播升級
 
+- 寄信前檢查、外寄身分驗證與收件位置複測，見[寄信品質與複測](mail-deliverability.md)。收信隔離分數不代表外部信箱的判定。
 - 同一批次更新 Worker 與 Web；若分開部署，先更新 Worker，再發佈 Web。新版網頁會呼叫 `/api/email/detail` 或具 `all-email:query` 權限的 `/api/allEmail/detail`。舊網頁仍可能請求 `full=1`，需重新載入新版網頁才會停止整批預載。
 - 清單與 WebSocket 補拉使用 `full=0`。摘要最多 300 字元，缺少可用純文字時只從 HTML 前 8192 字元擷取，開頭樣式過長可能導致空白摘要。開信、右鍵回覆或轉寄才取單封內容；隔離信仍只顯示純文字。
 - 五份 `mail-worker/wrangler*.toml` 均保留 `nodejs_compat` 並啟用 `enable_nodejs_http_modules`，讓 `web-push` 能呼叫 HTTPS。自訂部署設定也需同步。WebSocket 與定時同步仍保留。

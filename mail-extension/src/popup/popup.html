@@ -81,8 +81,8 @@
         <form id="compose-form" class="stack">
           <label><span data-i18n="fromMailbox">寄件信箱</span><select id="compose-account" required></select></label>
           <label><span data-i18n="recipients">收件人</span><input id="compose-to" type="text" placeholder="a@example.com, b@example.com" required></label>
-          <label><span data-i18n="subject">主旨</span><input id="compose-subject" maxlength="500"></label>
-          <label><span data-i18n="message">內容</span><textarea id="compose-text" rows="9" maxlength="100000"></textarea></label>
+          <label><span data-i18n="subject">主旨</span><input id="compose-subject" maxlength="500" required></label>
+          <label><span data-i18n="message">內容</span><textarea id="compose-text" rows="9" maxlength="100000" required></textarea></label>
           <button class="primary" type="submit" data-i18n="send">寄出</button>
         </form>
       </section>

@@ -103,7 +103,7 @@
             </template>
           </el-input-tag>
         </div>
-        <el-input v-model="form.subject" :placeholder="t('subject')" size="large"  @focus="hideEmptyCcBcc" style="padding-bottom: 4px" />
+        <el-input v-model="form.subject" :placeholder="t('subject')" maxlength="998" size="large" @focus="hideEmptyCcBcc" style="padding-bottom: 4px" />
         <tinyEditor :def-value="defValue" ref="editor" @change="change" @focus="focusChange" />
         <div class="button-item">
           <div class="att-add" @click="chooseFile">
@@ -131,6 +131,9 @@
                   </el-dropdown-item>
                   <el-dropdown-item command="divide">
                     {{ separateSendLabel }}
+                  </el-dropdown-item>
+                  <el-dropdown-item command="review" divided>
+                    {{ t('sendCheck.review') }}
                   </el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -169,6 +172,7 @@ import {Icon} from "@iconify/vue";
 import {useUserStore} from "@/store/user.js";
 import {emailSend} from "@/request/email.js";
 import {isEmail} from "@/utils/verify-utils.js";
+import {hasSubject, inspectMessage} from "@/utils/send-check.js";
 import {useAccountStore} from "@/store/account.js";
 import {useEmailStore} from "@/store/email.js";
 import {fileToBase64, formatBytes} from "@/utils/file-utils.js";
@@ -270,6 +274,7 @@ function clearCcBcc() {
 }
 
 function selectSendMode(mode) {
+  if (mode === 'review') return reviewMessage()
   form.manyType = mode
   if (mode === 'divide') {
     clearCcBcc()
@@ -453,7 +458,44 @@ function chooseFile() {
   }
 }
 
+function inspectDraft() {
+  change(editor.value.getContent(), editor.value.getText())
+  const template = document.createElement('template')
+  template.innerHTML = form.content
+  return inspectMessage(form, template.content)
+}
+
+function warningList(warnings) {
+  return h('ul', warnings.map(key => h('li', t(`sendCheck.${key}`))))
+}
+
+async function reviewMessage() {
+  if (sending) return
+  const {warnings, preview, hosts, imageCount} = inspectDraft()
+  const details = [
+    h('p', hasSubject(form.subject) ? `${t('subject')}：${form.subject}` : t('emptySubjectMsg')),
+    h('p', t('sendCheck.preview', {text: preview || '—'})),
+    h('p', t('sendCheck.media', {count: imageCount, hosts: hosts.slice(0, 8).join(', ') || '—'}))
+  ]
+  if (!form.content) details.push(h('p', t('emptyContentMsg')))
+  if (warnings.length) details.push(warningList(warnings))
+  details.push(h('small', t('sendCheck.scope')))
+  sending = true
+  try {
+    await ElMessageBox.alert(
+      h('div', {style: {overflowWrap: 'anywhere', maxHeight: '60vh', overflowY: 'auto'}}, details),
+      t('sendCheck.review'), {confirmButtonText: t('sendCheck.edit'), closeOnPressEscape: true}
+    ).catch(() => {})
+  } finally {
+    sending = false
+  }
+}
+
 async function sendEmail() {
+  if (sending) {
+    ElMessage({message: t('sendingErrorMsg'), type: 'error', plain: true})
+    return
+  }
   if (!userStore.canSendEmail) {
     ElMessage({message: t('unauthorized'), type: 'warning', plain: true})
     return
@@ -469,7 +511,7 @@ async function sendEmail() {
     return
   }
 
-  if (!form.subject) {
+  if (!hasSubject(form.subject)) {
     ElMessage({
       message: t('emptySubjectMsg'),
       type: 'error',
@@ -478,8 +520,7 @@ async function sendEmail() {
     return
   }
 
-  form.content = editor.value.getContent();
-
+  const {warnings} = inspectDraft()
   if (!form.content) {
     ElMessage({
       message: t('emptyContentMsg'),
@@ -489,13 +530,24 @@ async function sendEmail() {
     return
   }
 
-  if (sending) {
-    ElMessage({
-      message: t('sendingErrorMsg'),
-      type: 'error',
-      plain: true,
-    })
-    return
+  if (warnings.length) {
+    sending = true
+    try {
+      await ElMessageBox.confirm(
+        warningList(warnings),
+        t('sendCheck.title'),
+        {
+          type: 'warning',
+          confirmButtonText: t('sendCheck.proceed'),
+          cancelButtonText: t('sendCheck.edit'),
+          autofocus: false
+        }
+      )
+    } catch {
+      return
+    } finally {
+      sending = false
+    }
   }
 
   percentMessage = ElMessage({
@@ -509,7 +561,7 @@ async function sendEmail() {
 
   show.value = false
 
-  emailSend(form, (e) => {
+  emailSend({...form, subject: form.subject.trim()}, (e) => {
     percent.value = Math.round((e.loaded * 98) / e.total)
   }).then(result => {
     const emailList = Array.isArray(result) ? result : result.emails
@@ -594,6 +646,7 @@ function resetForm() {
   showBcc.value = false
   form.subject = ''
   form.content = ''
+  form.text = ''
   form.manyType = 'together'
   form.attachments = []
   form.sendType = ''
@@ -719,7 +772,7 @@ function openDraft(draft) {
 }
 
 const handleKeyDown = (event) => {
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && !sending) {
     close()
   }
 };

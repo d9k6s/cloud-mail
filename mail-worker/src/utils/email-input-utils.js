@@ -1,4 +1,5 @@
 import BizError from '../error/biz-error';
+import emailUtils from './email-utils';
 import verifyUtils from './verify-utils';
 
 export const EMAIL_LIMITS = Object.freeze({
@@ -33,6 +34,19 @@ export async function readJsonBody(c, maxBytes = 32 * 1024) {
 	}
 }
 
+export function validateSubject(value, limit = EMAIL_LIMITS.maxSubjectChars) {
+	if (typeof value !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(value)) {
+		throw new BizError('A single-line email subject is required', 400);
+	}
+	const subject = value.trim();
+	if (subject.length > limit) throw new BizError('Email subject is too long', 413);
+	const visible = subject.replace(/[\s\p{Default_Ignorable_Code_Point}]/gu, '');
+	if (/^(?:(?:re|fw|fwd|回覆|回复|轉寄|转发)[:：])*$/i.test(visible)) {
+		throw new BizError('A descriptive email subject is required', 400);
+	}
+	return subject;
+}
+
 export function validateSendEmailInput(params) {
 	if (!params || typeof params !== 'object' || Array.isArray(params)) {
 		throw new BizError('Invalid email payload', 400);
@@ -45,11 +59,15 @@ export function validateSendEmailInput(params) {
 		throw new BizError(`Recipients must contain 1-${EMAIL_LIMITS.maxRecipients} valid email addresses`, 400);
 	}
 
-	const subject = String(params.subject || '');
+	const subject = validateSubject(params.subject);
 	const content = String(params.content || '');
-	const text = String(params.text || '');
-	if (subject.length > EMAIL_LIMITS.maxSubjectChars) throw new BizError('Email subject is too long', 413);
-	if (byteLength(content) + byteLength(text) > EMAIL_LIMITS.maxBodyBytes) throw new BizError('Email body is too large', 413);
+	let text = String(params.text || '');
+	const remainingBytes = EMAIL_LIMITS.maxBodyBytes - byteLength(content);
+	if (byteLength(text) > remainingBytes) throw new BizError('Email body is too large', 413);
+	if (!text.trim() && content) {
+		text = emailUtils.htmlToText(content);
+		if (byteLength(text) > remainingBytes) throw new BizError('Email body is too large', 413);
+	}
 
 	const accountId = Number(params.accountId);
 	if (!Number.isSafeInteger(accountId) || accountId < 1) throw new BizError('Invalid sender account', 400);

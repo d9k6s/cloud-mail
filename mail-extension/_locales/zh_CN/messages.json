@@ -21,6 +21,7 @@
   "fromMailbox": { "message": "发件邮箱" },
   "recipients": { "message": "收件人" },
   "subject": { "message": "主题" },
+  "composeRequired": { "message": "请填写具体主题和邮件内容，不能只填空白或回复、转发前缀。" },
   "message": { "message": "内容" },
   "send": { "message": "发送" },
   "pushStatus": { "message": "实时推送" },

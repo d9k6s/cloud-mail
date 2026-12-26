@@ -7,6 +7,22 @@ import { buildContentSecurityPolicy, createContentSecurityPolicyNonce } from '..
 describe('security utilities', () => {
 	const message = { accountId: 1, receiveEmail: ['test@example.com'], subject: 'test', text: 'hello' };
 
+	it('requires a descriptive single-line subject without removing meaningful Unicode', () => {
+		const send = subject => validateSendEmailInput({ ...message, subject });
+		for (const value of [null, undefined, [], {}, '', '　 ', '\u200B\u2060', 'Re: FW： ', '回覆：', '轉寄: ', 'line\r\nBcc: x', 'a\u0000b']) {
+			expect(() => send(value)).toThrow(/subject/);
+		}
+		expect(() => send('字'.repeat(999))).toThrow(/too long/);
+		expect(send('  Re: 工程師 👩‍💻 est-abc12345  ').subject).toBe('Re: 工程師 👩‍💻 est-abc12345');
+	});
+
+	it('derives missing plain text from HTML but keeps an explicit alternative and the size limit', () => {
+		const content = '<style>p{color:red}</style><p>今天 &amp; 明天</p><script>bad()</script>';
+		expect(validateSendEmailInput({ ...message, content, text: ' ' }).text).toBe('今天 & 明天');
+		expect(validateSendEmailInput({ ...message, content }).text).toBe('hello');
+		expect(() => validateSendEmailInput({ ...message, content: 'a'.repeat(1048577), text: '' })).toThrow(/too large/);
+	});
+
 	it.each(['', 'new', 'forward'])('ignores legacy and stale reply ids for sendType "%s"', sendType => {
 		for (const emailId of [undefined, 0, '0', 17]) {
 			const payload = validateSendEmailInput({ ...message, sendType, emailId });
@@ -89,6 +105,7 @@ describe('security utilities', () => {
 		expect(() => validateSendEmailInput({
 			accountId: 1,
 			receiveEmail: ['user@example.com'],
+			subject: 'Attachment',
 			content: '',
 			text: '',
 			attachments: [{ filename: 'bad.bin', content: 'not base64!' }]

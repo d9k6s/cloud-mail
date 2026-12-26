@@ -336,6 +336,13 @@ $$('.open-window-button').forEach(button => button.addEventListener('click', asy
 
 $('#compose-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const subject = $('#compose-subject').value.trim();
+  const text = $('#compose-text').value;
+  const visible = subject.replace(/[\s\p{Default_Ignorable_Code_Point}]/gu, '');
+  if (/^(?:(?:re|fw|fwd|回覆|回复|轉寄|转发)[:：])*$/i.test(visible) || !text.trim()) {
+    showStatus(t('composeRequired'), true);
+    return;
+  }
   const button = event.submitter;
   button.disabled = true;
   try {
@@ -344,8 +351,8 @@ $('#compose-form').addEventListener('submit', async event => {
       body: JSON.stringify({
         accountId: Number($('#compose-account').value),
         receiveEmail: $('#compose-to').value.split(',').map(value => value.trim()).filter(Boolean),
-        subject: $('#compose-subject').value,
-        text: $('#compose-text').value
+        subject,
+        text
       })
     });
     $('#compose-to').value = '';
