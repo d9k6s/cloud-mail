@@ -26,6 +26,8 @@ export const email = sqliteTable('email', {
 	unread: integer('unread').default(0).notNull(),
 	createTime: text('create_time').default(sql`CURRENT_TIMESTAMP`).notNull(),
 	folderId: integer('folder_id').default(0).notNull(),
+	securityReport: text('security_report', { mode: 'json' }),
+	securityLabel: text('security_label'),
 	trashTime: text('trash_time'),
 	isDel: integer('is_del').default(0).notNull()
 });

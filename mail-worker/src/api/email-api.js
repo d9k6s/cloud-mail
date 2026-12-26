@@ -51,6 +51,11 @@ app.post('/email/send', async (c) => {
 	return c.json(result.ok(email));
 });
 
+app.put('/email/classify', async (c) => {
+	const data = await emailService.classify(c, userContext.getUserId(c), await readJsonBody(c, 1024));
+	return c.json(result.ok(data));
+});
+
 app.put('/email/read', async (c) => {
 	await emailService.read(c, await readJsonBody(c), userContext.getUserId(c));
 	return c.json(result.ok());

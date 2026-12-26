@@ -86,6 +86,9 @@
                       <div class="unread" v-if="!isMobile && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
                       <span v-if="item.code" class="code-tag" @click.stop="copyCode(item.code)">[{{ t('codeLabel') }}{{ item.code }}]</span>
                       <span class="subject-text">
+                        <strong v-if="['spam','fraud','suspect'].includes(item.securityReport?.verdict)" style="color:var(--el-color-danger)">
+                          [{{ $t('screen.' + item.securityReport.verdict) }}]
+                        </strong>
                         <slot name="subject" :email="item" >
                           <span v-html="item.subjectHtml"></span>
                         </slot>
@@ -334,7 +337,7 @@ const uiStore = useUiStore();
 const emailStore = useEmailStore();
 const canReply = computed(() => ['email', 'folder', 'star'].includes(props.type))
 const canForward = computed(() => canReply.value || props.type === 'send')
-const canMove = computed(() => ['email', 'send', 'folder', 'star'].includes(props.type))
+const canMove = computed(() => !(props.folderId < 0) && ['email', 'send', 'folder', 'star'].includes(props.type))
 const {changeMail, restoreMail, moveMessages, moving} = useMailActions()
 const loading = ref(false);
 const followLoading = ref(false);

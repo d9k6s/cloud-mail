@@ -20,6 +20,16 @@ const en = {
     sent: 'Sent',
     starred: 'Starred',
     trash: 'Trash',
+    screen: {
+        title: 'Mail security', spam: 'Spam', fraud: 'Possible fraud', normal: 'Not spam', suspect: 'Suspicious',
+        unknown: 'Scan unavailable', isolated: 'Quarantined. Plain text only. Avoid suspicious URLs.',
+        release: 'Return to inbox and enable HTML and attachments?', off: 'Off', observe: 'Observe', filter: 'Quarantine',
+        note: 'Scores at or above the threshold are flagged. Quarantine stops notifications and forwarding. Scheduled feeds use KV quota.',
+        stats: 'Scan results for the last 500 received messages', undo: 'Remove label (keep folder)',
+        model: 'Personal Bayesian learning', untrained: 'Not enough samples', neutral: 'No adjustment', risk: 'Risk increased',
+        learning: 'Uses up to 100 of your labeled messages. Requires 10 normal and 10 per risk class. Removing a label excludes the message.',
+        ai: 'Borderline mail sends partially masked text to Cloudflare Workers AI. May include personal data and incur charges. Limit: 100 calls per day.'
+    },
     settings: 'Settings',
     analytics: 'Dashboard',
     allUsers: 'Users',

@@ -37,6 +37,12 @@
           <span class="menu-name">{{ $t(moreOpen ? 'collapse' : 'more') }}</span>
         </button>
         <div id="more-menu" v-show="moreOpen">
+          <el-menu-item v-for="box in quarantine" :key="box.key" :index="box.key"
+                        :class="{'choose-item': currentId === box.folderId}"
+                        @click="router.push({name:'folder', params:{folderName:'~' + box.key}})">
+            <Icon icon="ion:warning-outline" width="19" height="19" />
+            <span class="menu-name" style="margin-left:17px">{{ $t('screen.' + box.key) }}</span>
+          </el-menu-item>
           <el-menu-item @click="router.push({name: 'trash'})" index="trash"
                         :class="route.meta.name === 'trash' ? 'choose-item' : ''">
             <Icon style="margin-left: 2px" icon="uiw:delete" width="17" height="17" />
@@ -138,7 +144,7 @@ import router from "@/router/index.js";
 import {computed, onMounted, ref, watch} from "vue";
 import {useI18n} from 'vue-i18n'
 import {useEmailStore} from '@/store/email.js'
-import {folderRoute, useCurrentFolder} from '@/composables/useCurrentFolder.js'
+import {folderRoute, quarantine, useCurrentFolder} from '@/composables/useCurrentFolder.js'
 import {useMailActions} from '@/composables/useMailActions.js'
 import {folderAdd, folderUpdate, folderSort, folderDelete} from '@/request/folder.js'
 import { useRoute } from "vue-router";

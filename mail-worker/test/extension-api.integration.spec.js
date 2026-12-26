@@ -5,6 +5,10 @@ import KvConst from '../src/const/kv-const';
 import { getWsUser, hasValidWsOrigin } from '../src/websocket/auth';
 import jwtUtils from '../src/utils/jwt-utils';
 import extensionMailService from '../src/service/extension-mail-service';
+import emailService from '../src/service/email-service';
+import { email as inbound } from '../src/email/email';
+import { prepareScan, scan } from '../src/mail-security/scan';
+import attService from '../src/service/att-service';
 import oauthService from '../src/service/oauth-service';
 import settingService from '../src/service/setting-service';
 import extensionMigration from '../migrations/0001_extension_devices.sql?raw';
@@ -12,6 +16,7 @@ import securityMigration from '../migrations/0002_security_hardening.sql?raw';
 import loginTurnstileMigration from '../migrations/0003_login_turnstile.sql?raw';
 import syncDeleteMigration from '../migrations/0004_sync_delete.sql?raw';
 import upstreamMigration from '../migrations/0005_upstream_dev.sql?raw';
+import mailSecurityMigration from '../migrations/0006_mail_security.sql?raw';
 
 async function applySql(sql) {
 	for (const statement of sql.split(/;\s*(?:\r?\n|$)/).map(value => value.trim()).filter(Boolean)) {
@@ -39,6 +44,7 @@ describe('Chrome extension API', () => {
 		await applySql(loginTurnstileMigration);
 		await applySql(syncDeleteMigration);
 		await applySql(upstreamMigration);
+		await applySql(mailSecurityMigration);
 
 		const { salt, hash } = await saltHashUtils.hashPassword('extension-test-password');
 		await env.db.prepare(`
@@ -333,6 +339,81 @@ describe('Chrome extension API', () => {
 		const denied = await api('/email/move', { method: 'PUT', headers, body: JSON.stringify({ emailIds, folderId: foreign.folder_id }) });
 		expect(denied.code).not.toBe(200);
 		expect((await folder()).data.list[0].emailId).toBe(emailId);
+		expect((await api('/setting/set/security', { method: 'PUT', headers, body: '{}' })).code).toBe(403);
+		const classify = label => api('/email/classify', { method: 'PUT', headers, body: JSON.stringify({ emailId, label }) });
+		await expect(emailService.classify({ env }, other.user_id, { emailId, label: 'spam' })).rejects.toThrow('Email not found');
+		await env.db.prepare("UPDATE email SET content='<p>test</p>', code='123456' WHERE email_id=?").bind(emailId).run();
+		expect((await classify('fraud')).data).toEqual({ folderId: -2 });
+		expect((await api('/email/list?folderId=-2', { headers })).data.list[0]).toMatchObject({
+			emailId, content: '', code: '', attList: [], securityLabel: 'fraud'
+		});
+		expect((await api('/email/move', { method: 'PUT', headers, body: JSON.stringify({ emailIds, folderId: 0 }) })).code).not.toBe(200);
+		await expect(extensionMailService.detail({ env }, userId, emailId)).rejects.toThrow('Email not found');
+		expect(await inbox()).not.toContain(emailId);
+		await emailService.forwardOnSiteEmail({}, [{ folderId: -2 }], {});
+		expect((await classify('normal')).data).toEqual({ folderId: 0 });
+		expect(await inbox()).toContain(emailId);
+	});
+
+	it('quarantines a synthetic MX delivery before queuing notifications or forwarding', async () => {
+		await env.db.prepare(`INSERT INTO mail_security_policy VALUES(1, '{"mode":"filter"}')`).run();
+		const events = [];
+		const to = 'extension@example.com';
+		const from = 'sender@example.org';
+		const raw = `From: ${from}\r\nTo: ${to}\r\nSubject: Quarantine test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n請立即提供密碼`;
+		await inbound({ to, from, raw: new Response(raw).body, forward: () => events.push('forward'),
+			setReject: reason => events.push(reason) }, env, { waitUntil: () => events.push('queued') });
+		expect(events).toEqual([]);
+		const row = await env.db.prepare(`SELECT * FROM email WHERE subject='Quarantine test'`).first();
+		expect(row).toMatchObject({ folder_id: -2, is_del: 0 });
+		expect(JSON.parse(row.security_report).verdict).toBe('fraud');
+		const key = 'attachments/isolated.png';
+		await env.db.prepare('INSERT INTO attachments(user_id,email_id,account_id,key) VALUES(?,?,?,?)')
+			.bind(row.user_id, row.email_id, row.account_id, key).run();
+		expect(await attService.selectAuthorizedByKey({ env }, key, row.user_id)).toBeFalsy();
+		await emailService.classify({ env }, row.user_id, { emailId: row.email_id, label: 'normal' });
+		expect(await attService.selectAuthorizedByKey({ env }, key, row.user_id)).toBeTruthy();
+	});
+
+	it('separates personal samples and drops withdrawn labels on the next scan', async () => {
+		await env.db.prepare(`INSERT OR REPLACE INTO mail_security_policy VALUES(1, '{"mode":"filter","learning":true}')`).run();
+		const { user_id: owner, account_id: account } = await env.db.prepare('SELECT user_id, account_id FROM account LIMIT 1').first();
+		const sample = '專屬特賣大拍賣 限時優惠 退訂';
+		const inserts = Array.from({ length: 20 }, (_, index) => env.db.prepare(
+			'INSERT INTO email(user_id,account_id,type,is_del,security_label,text) VALUES(?,?,0,0,?,?) RETURNING email_id'
+		).bind(owner, account, index < 10 ? 'normal' : 'spam', index < 10 ? '會議紀錄' : sample));
+		const rows = await env.db.batch(inserts);
+		const classify = await prepareScan(env, { text: sample });
+		expect(await classify(owner)).toMatchObject({ folderId: -1, securityReport: { learning: { spam: 'risk' } } });
+		expect(await classify(owner + 1)).toMatchObject({ folderId: 0, securityReport: { learning: { spam: 'untrained' } } });
+		const other = await env.db.prepare("SELECT user_id FROM user WHERE email='admin@example.com'").first();
+		await env.db.prepare("INSERT INTO account(email,name,user_id,is_del) VALUES('admin@example.com','Test',?,0)").bind(other.user_id).run();
+		const sent = await env.db.prepare("INSERT INTO email(user_id,account_id,type,text) VALUES(?,?,1,?) RETURNING email_id")
+			.bind(owner, account, sample).first();
+		const tasks = [];
+		const deliveries = await emailService.HandleOnSiteEmail({ env, executionCtx: { waitUntil: task => tasks.push(task) } },
+			['extension@example.com', 'admin@example.com'], { emailId: sent.email_id, sendEmail: 'test@example.com', text: sample }, []);
+		await Promise.all(tasks);
+		expect(deliveries.map(row => row.folderId)).toEqual([-1, 0]);
+		expect(tasks).toHaveLength(2);
+		const emailId = rows.at(-1).results[0].email_id;
+		await emailService.classify({ env }, owner, { emailId, label: null });
+		expect((await classify(owner)).folderId).toBe(0);
+	});
+
+	it('uses AI only near the threshold and limits the shared daily budget', async () => {
+		await env.db.prepare(`INSERT OR REPLACE INTO mail_security_policy VALUES(1, '{"mode":"filter","ai":true}')`).run();
+		await env.db.prepare(`INSERT INTO mail_security_budget VALUES(1,date('now'),99)`).run();
+		let calls = 0;
+		const context = { db: env.db, ai: { run: async () => {
+			calls++;
+			return { response: '{"label":"fraud"}' };
+		} } };
+		expect((await scan(context, { text: 'hello' })).folderId).toBe(0);
+		const mail = { text: '請提供密碼' };
+		expect((await scan(context, mail)).folderId).toBe(-2);
+		expect(await scan(context, mail)).toMatchObject({ folderId: 0, securityReport: { ai: 'budget' } });
+		expect(calls).toBe(1);
 	});
 
 	it('rejects anonymous and non-owner requests for a proxied image', async () => {

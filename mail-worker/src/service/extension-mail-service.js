@@ -51,14 +51,14 @@ const extensionMailService = {
 		const query = incremental
 			? `SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
-				e.unread, e.create_time AS createTime
+				json_extract(e.security_report, '$.verdict') AS risk, e.unread, e.create_time AS createTime
 				FROM email e JOIN account a ON a.account_id = e.account_id
 				WHERE e.user_id = ? AND e.email_id > ? AND e.type = ? AND e.is_del = ?
 					AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
 				ORDER BY e.email_id ASC LIMIT ?`
 			: `SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
-				e.unread, e.create_time AS createTime
+				json_extract(e.security_report, '$.verdict') AS risk, e.unread, e.create_time AS createTime
 				FROM email e JOIN account a ON a.account_id = e.account_id
 				WHERE e.user_id = ? AND e.type = ? AND e.is_del = ?
 					AND e.folder_id = 0 AND a.is_del = ?${accountCondition}
@@ -92,10 +92,10 @@ const extensionMailService = {
 		const row = await c.env.db.prepare(`
 			SELECT e.email_id AS emailId, e.account_id AS accountId, a.email AS accountEmail,
 				e.send_email AS sendEmail, e.name, e.subject, e.text, e.code,
-				e.cc, e.bcc, e.recipient, e.unread, e.create_time AS createTime
+				json_extract(e.security_report, '$.verdict') AS risk, e.cc, e.bcc, e.recipient, e.unread, e.create_time AS createTime
 			FROM email e JOIN account a ON a.account_id = e.account_id
 			WHERE e.email_id = ? AND e.user_id = ? AND e.type = ?
-				AND e.is_del = ? AND a.is_del = ?
+				AND e.is_del = ? AND a.is_del = ? AND e.folder_id >= 0
 		`).bind(emailId, userId, emailConst.type.RECEIVE, isDel.NORMAL, isDel.NORMAL).first();
 		if (!row) throw new BizError('Email not found', 404);
 		return row;

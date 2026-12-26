@@ -19,6 +19,24 @@
     <div></div>
     <el-scrollbar class="scrollbar">
       <div class="container">
+        <el-alert v-if="email.folderId < 0 || ['spam','fraud','suspect','unknown'].includes(email.securityReport?.verdict)"
+                  type="warning" :closable="false" show-icon
+                  :title="t('screen.' + (email.folderId < 0 ? 'isolated' : email.securityReport.verdict))">
+          {{ email.securityReport?.signals?.join(' · ') }}
+        </el-alert>
+        <div v-if="email.type === 0 && emailStore.contentData.delType === 'logic'" style="display:flex;flex-wrap:wrap;gap:6px">
+          <el-button v-for="label in ['spam','fraud','normal']" :key="label" size="small"
+                     :disabled="classifying || email.securityLabel === label" @click="classify(label)">
+            {{ t('screen.' + label) }}
+          </el-button>
+          <el-button v-if="email.securityLabel" size="small" :disabled="classifying" @click="classify(null)">
+            {{ t('screen.undo') }}
+          </el-button>
+          <small v-if="email.securityReport?.learning">
+            {{ t('screen.model') }}:
+            {{ ['spam','fraud'].map(key => t('screen.' + key) + ' ' + t('screen.' + (email.securityReport.learning[key] || 'unknown'))).join(' · ') }}
+          </small>
+        </div>
         <div class="email-title">
           {{ email.subject }}
         </div>
@@ -49,10 +67,10 @@
             <el-alert v-if="email.status === 5" :closable="false" :title="$t('delayed')" class="email-msg" type="warning" show-icon />
           </div>
           <el-scrollbar class="htm-scrollbar" :class="!email.attList?.length ? 'bottom-distance' : ''">
-            <ShadowHtml class="shadow-html" :html="formatImage(email.content)" v-if="email.content" />
+            <ShadowHtml class="shadow-html" :html="formatImage(email.content)" v-if="email.folderId >= 0 && email.content" />
             <pre v-else class="email-text" >{{email.text}}</pre>
           </el-scrollbar>
-          <div class="att" v-if="email.attList?.length > 0">
+          <div class="att" v-if="email.folderId >= 0 && email.attList?.length > 0">
             <div class="att-title">
               <span>{{$t('attachments')}}</span>
               <span>{{$t('attCount',{total: email.attList.length})}}</span>
@@ -89,6 +107,7 @@
 </template>
 <script setup>
 import ShadowHtml from '@/components/shadow-html/index.vue'
+import http from '@/axios/index.js'
 import {computed, reactive, ref, watch, onMounted, onUnmounted, nextTick} from "vue";
 import {useRoute, useRouter} from 'vue-router'
 import FolderMenu from '@/components/email-scroll/folder-menu.vue'
@@ -292,7 +311,26 @@ const handleBack = () => {
 }
 
 const {changeMail, restoreMail, moveMessages, moving} = useMailActions()
-const canMove = computed(() => email.value.emailId
+const classifying = ref(false)
+async function classify(label) {
+  const {emailId, folderId} = email.value
+  if (classifying.value || !emailId) return
+  if (folderId < 0 && label === 'normal' && !window.confirm(t('screen.release'))) return
+  classifying.value = true
+  try {
+    const result = await http.put('/email/classify', {emailId, label})
+    if (!label || result.folderId === folderId) {
+      emailStore.updateCachedEmail(emailId, {securityLabel: label})
+      return
+    }
+    window.location.replace(router.resolve(label === 'normal' ? {name:'email'} :
+      {name:'folder', params:{folderName:'~' + label}}).href)
+  } finally {
+    classifying.value = false
+  }
+}
+
+const canMove = computed(() => email.value.folderId >= 0 && email.value.emailId
     && ['inbox', 'sent', 'folder', 'starred'].includes(route.params.mailbox))
 
 async function handleMove(folderId) {

@@ -25,6 +25,7 @@
 		"linkedom": "^0.18.10",
 		"postal-mime": "^2.4.3",
 		"resend": "^6.18.1",
+		"tldts": "^7.6.10",
 		"ua-parser-js": "^2.0.10",
 		"web-push": "^3.6.7"
 	}

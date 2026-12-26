@@ -122,7 +122,7 @@ import {setExtend} from "@/utils/day.js"
 import emailSearch from '@/components/email-search/index.vue'
 import allEmailSearch from '@/components/all-email-search/index.vue'
 import {useEmailStore} from '@/store/email.js'
-import {folderRoute, useCurrentFolder} from '@/composables/useCurrentFolder.js'
+import {folderRoute, quarantine, useCurrentFolder} from '@/composables/useCurrentFolder.js'
 import {useSendStore} from '@/store/send.js'
 
 const {t} = useI18n();
@@ -158,11 +158,11 @@ const mailboxSearch = computed(() => {
     key = 'trash'
   } else {
     const folder = isMailboxDetail('folder')
-      ? emailStore.folders.find(item => item.folderId === emailStore.contentData.email?.folderId)
+      ? [...emailStore.folders, ...quarantine].find(item => item.folderId === emailStore.contentData.email?.folderId)
       : currentFolder.value
     if (!folder) return null
     key = 'folder:' + folder.folderId
-    target = folderRoute(folder.name)
+    target = folder.folderId < 0 ? {name:'folder', params:{folderName:'~' + folder.key}} : folderRoute(folder.name)
   }
   return {key, route: target ?? {name: key}, store: emailStore.mailboxSearch(key)}
 })

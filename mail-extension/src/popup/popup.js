@@ -14,6 +14,11 @@ let activeDeviceId = null;
 let refreshPending = false;
 const selectedEmailIds = new Set();
 
+function mailSubject(email) {
+  const warning = ['spam', 'fraud', 'suspect'].includes(email.risk) ? `[${t('mailRisk')}] ` : '';
+  return warning + (email.subject || t('noSubject'));
+}
+
 function localize() {
   document.documentElement.lang = chrome.i18n.getUILanguage();
   $$('[data-i18n]').forEach(element => { element.textContent = t(element.dataset.i18n); });
@@ -127,7 +132,7 @@ function renderMailList(list, preserveSelection) {
 
     const subject = document.createElement('span');
     subject.className = 'mail-subject';
-    subject.textContent = email.subject || t('noSubject');
+    subject.textContent = mailSubject(email);
     const mailbox = document.createElement('span');
     mailbox.className = 'mail-account';
     mailbox.textContent = email.accountEmail;
@@ -172,7 +177,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 async function openDetail(emailId) {
   const email = await apiRequest(`/extension/emails/${emailId}`);
   currentEmailId = email.emailId;
-  $('#detail-subject').textContent = email.subject || t('noSubject');
+  $('#detail-subject').textContent = mailSubject(email);
   $('#detail-sender').textContent = `${t('from')}: ${email.name || ''} <${email.sendEmail || ''}>`;
   $('#detail-mailbox').textContent = `${t('to')}: ${email.accountEmail}`;
   $('#detail-time').textContent = formatTime(email.createTime);

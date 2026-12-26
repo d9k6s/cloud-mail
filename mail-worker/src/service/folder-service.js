@@ -89,7 +89,7 @@ const folderService = {
 		const db = orm(c);
 		const target = db.select({ folderId: folder.folderId }).from(folder).where(ownedFolder(userId, folderId));
 		const moved = await db.update(email).set({ folderId }).where(and(
-			eq(email.userId, userId), eq(email.isDel, isDel.NORMAL), inArray(email.emailId, emailIds),
+			eq(email.userId, userId), eq(email.isDel, isDel.NORMAL), sql`${email.folderId} >= 0`, inArray(email.emailId, emailIds),
 			folderId ? exists(target) : undefined
 		)).returning({ emailId: email.emailId }).all();
 		if (!moved.length) throw new BizError(t('folderInvalid'));

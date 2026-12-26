@@ -1,5 +1,6 @@
 <template>
   <emailScroll type="folder" ref="scroll" :folder-id="folderId"
+               :show-star="folderId > 0"
                :highlight-text="search.searchParams.text"
                :get-email-list="getEmailList"
                :email-delete="emailDelete"
@@ -45,8 +46,8 @@ function jumpContent(email) {
   emailStore.contentData = {
     email: emailStore.toContentEmail(email),
     delType: 'logic',
-    showStar: true,
-    showReply: true,
+    showStar: props.folderId > 0,
+    showReply: props.folderId > 0,
     showUnread: true
   }
   router.push({name: 'content', params: {mailbox: 'folder'}})

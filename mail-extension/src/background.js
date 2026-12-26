@@ -27,7 +27,8 @@ async function showMailNotification(email) {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
     title: sender,
-    message: email.subject || chrome.i18n.getMessage('noSubject'),
+    message: ['spam', 'fraud', 'suspect'].includes(email.risk)
+      ? chrome.i18n.getMessage('mailRisk') : email.subject || chrome.i18n.getMessage('noSubject'),
     contextMessage: email.accountEmail || '',
     priority: 1
   });

@@ -22,6 +22,8 @@ export const emailListColumns = getTableColumns(email);
 export const emailBriefColumns = {
 	emailId: email.emailId,
 	folderId: email.folderId,
+	securityReport: email.securityReport,
+	securityLabel: email.securityLabel,
 	sendEmail: email.sendEmail,
 	name: email.name,
 	subject: email.subject,

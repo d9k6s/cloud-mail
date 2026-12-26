@@ -202,6 +202,7 @@
                   </el-button>
                 </div>
               </div>
+              <MailSecurity />
               <div v-for="rule in cleanupRules" :key="rule.key" class="setting-item">
                 <div>
                   <span>{{ $t(rule.key) }}</span>
@@ -927,6 +928,7 @@ Authorization: &lt;secret&gt;</pre>
 </template>
 
 <script setup>
+import MailSecurity from './MailSecurity.vue'
 import {computed, defineOptions, nextTick, reactive, ref} from "vue";
 import {deleteBackground, setBackground, setBlackList, settingQuery, settingSet} from "@/request/setting.js";
 import {useSettingStore} from "@/store/setting.js";

@@ -1,6 +1,6 @@
 import orm from '../entity/orm';
 import { att } from '../entity/att';
-import { and, eq, isNull, inArray, desc } from 'drizzle-orm';
+import { and, eq, isNull, inArray, desc, sql } from 'drizzle-orm';
 import r2Service from './r2-service';
 import constant from '../const/constant';
 import fileUtils from '../utils/file-utils';
@@ -12,6 +12,7 @@ import proxyService from './proxy-service';
 import { ATT_CACHE_CONTROL, isDangerousAttType, isSafeInlineAtt } from '../utils/att-headers';
 
 const SAFE_INLINE_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const outsideQuarantine = sql`NOT EXISTS (SELECT 1 FROM email WHERE email_id = ${att.emailId} AND folder_id < 0)`;
 const safeFilename = value => String(value || 'attachment')
 	.replace(/[\r\n"\\/\x00-\x1F\x7F]/g, '_')
 	.slice(0, 180) || 'attachment';
@@ -48,6 +49,7 @@ const attService = {
 		return orm(c).select().from(att).where(
 			and(
 				eq(att.emailId, emailId),
+				outsideQuarantine,
 				eq(att.userId, userId),
 				eq(att.type, attConst.type.ATT),
 				isNull(att.contentId)
@@ -292,7 +294,7 @@ const attService = {
 		if (!keys || keys.length === 0) {
 			return []
 		}
-		return orm(c).select().from(att).where(and(inArray(att.key, keys), eq(att.userId, userId))).orderBy(desc(att.attId)).groupBy(att.key).all();
+		return orm(c).select().from(att).where(and(inArray(att.key, keys), eq(att.userId, userId), outsideQuarantine)).orderBy(desc(att.attId)).groupBy(att.key).all();
 	},
 
 	fromAttSrc(src) {
@@ -301,7 +303,7 @@ const attService = {
 	},
 
 	selectAuthorizedByKey(c, key, userId, allowAll = false) {
-		const conditions = [eq(att.key, key)];
+		const conditions = [eq(att.key, key), outsideQuarantine];
 		if (!allowAll) conditions.push(eq(att.userId, userId));
 		return orm(c).select().from(att).where(and(...conditions)).orderBy(desc(att.attId)).limit(1).get();
 	}

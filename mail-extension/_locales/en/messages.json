@@ -1,4 +1,5 @@
 {
+  "mailRisk": { "message": "Suspicious mail" },
   "extensionName": { "message": "Cloud Mail Notifier" },
   "extensionDescription": { "message": "View Cloud Mail mailboxes, receive new-mail notifications, and send messages." },
   "connectDescription": { "message": "Connect to your Cloud Mail service" },

@@ -89,6 +89,8 @@ With only one domain, you can create multiple different email addresses, similar
 
 Apply the D1 migrations in `mail-worker/migrations` before deployment. The application now creates its settings cache on first read and no longer exposes an HTTP initialization endpoint.
 
+Mail screening requires `0006_mail_security.sql` and defaults to observation only. See the [mail security guide (Traditional Chinese)](doc/mail-security.md) before enabling quarantine, feeds, learning or Workers AI.
+
 If Resend webhooks are enabled, run `pnpm wrangler secret put resend_webhook_secret` from `mail-worker` and enter the Resend webhook signing secret. When this secret is absent, webhook requests fail closed instead of bypassing signature verification.
 
 ## Project Structure

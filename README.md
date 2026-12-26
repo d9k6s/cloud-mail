@@ -94,6 +94,8 @@
 
 部署前请先执行 `mail-worker/migrations` 中的 D1 migrations；应用会在首次读取时自动建立设置缓存，不再提供可由 HTTP 调用的初始化接口。
 
+邮件安全需要先套用 `0006_mail_security.sql`，默认仅观察。启用自动隔离、威胁名单或个人学习前，请阅读[邮件安全操作说明](doc/mail-security.md)。
+
 已有实例升级前请先备份 D1，核对 `0001` 至 `0004` 的迁移记录，并在副本上验证 [0005 升级步骤](doc/github-action.md)。旧数据中仍有效的用户和邮箱下的 `is_del = 1` 将被视为回收站邮件。若曾用同一标记表示永久删除，请先核对这些记录，避免重新显示。旧邮件不补写移入时间，回收站定时清理默认关闭。
 
 若启用 Resend webhook，请在 `mail-worker` 目录执行 `pnpm wrangler secret put resend_webhook_secret`，填入 Resend webhook signing secret。未配置时 webhook 会拒绝请求，不会略过签名验证。

@@ -1,4 +1,5 @@
 import orm from '../entity/orm';
+import { prepareScan, securityFolders } from '../mail-security/scan';
 import email from '../entity/email';
 import { emailListColumns, emailBriefColumns, EMAIL_LIST_TEXT_LEN } from '../lib/email-list-columns';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
@@ -58,7 +59,7 @@ const emailService = {
 
 		const trash = params.folder === 'trash';
 		const folderId = Number(params.folderId ?? 0);
-		if (!Number.isSafeInteger(folderId) || folderId < 0) throw new BizError(t('folderInvalid'));
+		if (!Number.isSafeInteger(folderId) || folderId < -2) throw new BizError(t('folderInvalid'));
 		const defaultMailbox = !trash && !folderId;
 		size = Number(size);
 		type = Number(type);
@@ -188,6 +189,7 @@ const emailService = {
 	applyListText(list) {
 		for (const item of list) {
 			item.listText = this.toListText(item);
+			if (item.folderId < 0) item.code = '';
 			delete item.text;
 			delete item.content;
 		}
@@ -234,6 +236,8 @@ const emailService = {
 		// 自定义文件夹跨邮箱收纳收发件，显式匹配部分索引的条件。回收站包含所有文件夹。
 		if (trash && !allReceive && Number.isSafeInteger(accountId)) {
 			conditions.push(eq(email.accountId, accountId));
+		} else if (!trash && folderId < 0) {
+			conditions.push(eq(email.folderId, folderId), lt(email.folderId, 0), eq(email.type, emailConst.type.RECEIVE));
 		} else if (!trash && folderId) {
 			conditions.push(eq(email.folderId, folderId), sql`${email.folderId} > 0`);
 		} else if (!trash) {
@@ -385,6 +389,20 @@ const emailService = {
 			await this.physicsDelete(c, { emailIds: deleted.map(row => row.emailId).join(',') });
 		}
 		return deleted.length;
+	},
+
+	async classify(c, userId, { emailId, label }) {
+		if (!Number.isSafeInteger(emailId) || !['normal', 'spam', 'fraud', null].includes(label)) {
+			throw new BizError(t('folderInvalid'), 400);
+		}
+		const folderId = label === null ? undefined : label === 'normal'
+			? sql`CASE WHEN ${email.folderId} < 0 THEN 0 ELSE ${email.folderId} END` : securityFolders[label];
+		const row = await orm(c).update(email).set({ folderId, securityLabel: label }).where(and(
+			eq(email.userId, userId), eq(email.emailId, emailId), eq(email.type, emailConst.type.RECEIVE),
+			eq(email.isDel, isDel.NORMAL)
+		)).returning({ folderId: email.folderId }).get();
+		if (!row) throw new BizError('Email not found', 404);
+		return row;
 	},
 
 	receive(c, params, cidAttList, r2domain) {
@@ -541,7 +559,7 @@ const emailService = {
 
 			emailRow = await this.selectById(c, emailId);
 
-			if (!emailRow || emailRow.userId !== userId) {
+			if (!emailRow || emailRow.userId !== userId || emailRow.folderId < 0) {
 				throw new BizError(t('notExistEmailReply'));
 			}
 
@@ -1071,15 +1089,18 @@ const emailService = {
 
 		//保存邮件
 		const receiveEmailList = emailDataList.filter(emailRow => emailRow.status === emailConst.status.RECEIVE || emailRow.status === emailConst.status.NOONE);
+		const classify = await prepareScan(c.env, { ...sendEmailData, attachments: attList });
+		const decisions = new Map();
 		const emailRowList = [];
 
 		for (const emailData of receiveEmailList) {
-
-			const emailRow = await orm(c).insert(email).values(emailData).returning().get();
+			if (!decisions.has(emailData.userId)) decisions.set(emailData.userId, await classify(emailData.userId));
+			const security = decisions.get(emailData.userId);
+			const emailRow = await orm(c).insert(email).values({ ...emailData, ...security }).returning().get();
 			emailRowList.push(emailRow);
 			// 站内信同样：有 userId 推收件箱，无人收件只推全部邮件。
-			notifyMailWsFromContext(c, emailRow);
-			if (emailRow.userId) {
+			if (emailRow.folderId >= 0) notifyMailWsFromContext(c, emailRow);
+			if (emailRow.userId && emailRow.folderId >= 0) {
 				const push = extensionPushService.sendNewMail(c, emailRow).catch(error => {
 					console.error('Extension push scheduling failed:', error);
 				});
@@ -1124,6 +1145,8 @@ const emailService = {
 
 	//站内邮件不经过 email 事件，在这里按转发规则推送
 	async forwardOnSiteEmail(c, emailRowList, { sendParams }) {
+		emailRowList = emailRowList.filter(row => !(row.folderId < 0));
+		if (!emailRowList.length) return;
 
 		const { tgBotStatus, tgChatId, forwardStatus, forwardEmail, webhookStatus, webhookUrl, webhookRetry, webhookSecret, ruleEmail, ruleType } = await settingService.query(c);
 
@@ -1157,10 +1180,14 @@ const emailService = {
 		if (forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail && emailRowList.length > 0) {
 
 			const addresses = forwardEmail.split(',').map(address => address.trim()).filter(Boolean);
+			const allowed = new Set(emailRowList.map(row => row.toEmail.toLowerCase()));
+			const permitted = address => allowed.has(address.toLowerCase());
 			const params = {
 				...sendParams,
 				attachments: await this.toCloudflareAttachments(sendParams.attachments || []),
-				receiveEmail: emailRowList.map(row => ({ address: row.toEmail, name: row.toName || '' })).filter(item => item.address)
+				receiveEmail: sendParams.receiveEmail.filter(permitted),
+				ccEmail: (sendParams.ccEmail || []).filter(permitted),
+				bccEmail: []
 			};
 
 			await Promise.all(addresses.map(async address => {
@@ -1417,6 +1444,13 @@ const emailService = {
 			const attList = await attService.selectByEmailIds(c, emailIds);
 
 			list.forEach(emailRow => {
+				if (emailRow.folderId < 0) {
+					emailRow.text ||= emailUtils.htmlToText(emailRow.content || '');
+					emailRow.content = '';
+					emailRow.code = '';
+					emailRow.attList = [];
+					return;
+				}
 				emailRow.content = sanitizeEmailHtml(emailRow.content || '');
 				const atts = attList.filter(attRow => attRow.emailId === emailRow.emailId);
 				emailRow.attList = atts;

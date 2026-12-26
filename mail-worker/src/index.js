@@ -1,5 +1,6 @@
 import app from './hono/webs';
 import { email } from './email/email';
+import { refreshThreats } from './mail-security/scan';
 import userService from './service/user-service';
 import verifyRecordService from './service/verify-record-service';
 import emailService from './service/email-service';
@@ -57,6 +58,7 @@ export default {
 			return;
 		}
 
+		ctx.waitUntil(refreshThreats(env, c.scheduledTime).catch(() => console.warn('Threat feed refresh failed')));
 		await verifyRecordService.clearRecord({ env })
 		await userService.resetDaySendCount({ env })
 		await emailService.completeReceiveAll({ env })

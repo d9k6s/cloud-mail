@@ -57,6 +57,7 @@ const proxyService = {
 			const match = await orm(c).select({ userId: email.userId }).from(email)
 				.where(and(
 					eq(email.emailId, Number(emailId)),
+					sql`${email.folderId} >= 0`,
 					or(...sourceForms.map(source => sql`instr(${email.content}, ${source}) > 0`))
 				))
 				.limit(1)

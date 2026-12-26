@@ -20,6 +20,16 @@ const zh = {
     sent: '已发送',
     starred: '星标邮件',
     trash: '垃圾桶',
+    screen: {
+        title: '邮件安全', spam: '垃圾邮件', fraud: '疑似诈骗', normal: '正常邮件', suspect: '可疑邮件',
+        unknown: '检测不可用', isolated: '已隔离，仅显示纯文本，请勿访问可疑网址。',
+        release: '移回收件箱并恢复 HTML 和附件？', off: '关闭', observe: '仅观察', filter: '自动隔离',
+        note: '分数达到阈值时标记。自动隔离会停止通知和转发。外部名单定时下载，使用 KV 配额。',
+        stats: '最近 500 封收件中的检测结果', undo: '撤销标记（不移动）',
+        model: '个人贝叶斯学习', untrained: '样本不足', neutral: '无加分', risk: '风险加分',
+        learning: '仅用本人最近 100 封已标记邮件；正常及对应风险各需 10 封。撤销标记后不再学习该邮件。',
+        ai: '临界邮件会将部分遮盖的文本交给 Cloudflare Workers AI，可能含个人资料。每日最多 100 次，可能产生费用。'
+    },
     settings: '个人设置',
     analytics: '分析页',
     allUsers: '用户列表',
