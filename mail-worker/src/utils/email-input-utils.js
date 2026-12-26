@@ -53,8 +53,12 @@ export function validateSendEmailInput(params) {
 
 	const accountId = Number(params.accountId);
 	if (!Number.isSafeInteger(accountId) || accountId < 1) throw new BizError('Invalid sender account', 400);
-	if (params.emailId != null && params.emailId !== '' && (!Number.isSafeInteger(Number(params.emailId)) || Number(params.emailId) < 1)) {
-		throw new BizError('Invalid reply email id', 400);
+	const sendType = params.sendType === 'reply' ? 'reply' : 'new';
+	let emailId;
+	if (sendType === 'reply') {
+		emailId = typeof params.emailId === 'string' && /^\d+$/.test(params.emailId)
+			? Number(params.emailId) : params.emailId;
+		if (!Number.isSafeInteger(emailId) || emailId < 1) throw new BizError('Invalid reply email id', 400);
 	}
 
 	const attachments = params.attachments == null ? [] : params.attachments;
@@ -75,9 +79,9 @@ export function validateSendEmailInput(params) {
 	return {
 		...params,
 		accountId,
-		emailId: params.emailId == null || params.emailId === '' ? undefined : Number(params.emailId),
+		emailId,
 		name: String(params.name || '').slice(0, 200),
-		sendType: params.sendType === 'reply' ? 'reply' : 'new',
+		sendType,
 		receiveEmail,
 		subject,
 		content,

@@ -33,7 +33,7 @@
       </div>
     </div>
 
-    <div ref="scroll" class="scroll">
+    <div ref="scroll" class="scroll" v-loading="detailLoading">
       <UseVirtualList ref="scrollbarRef"
                         @scroll="onScroll"
                         :list="list"
@@ -160,7 +160,7 @@
     >
       <template #dropdown>
         <el-dropdown-menu class="email-context-menu">
-          <el-dropdown-item v-if="canReply" @click="openReply(rightClickEmail)">
+          <el-dropdown-item v-if="canReply" @click="openEmail(rightClickEmail, 'reply')">
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="fluent-mdl2:reply" width="19" height="19"  />
@@ -168,7 +168,7 @@
               </div>
             </template>
           </el-dropdown-item>
-          <el-dropdown-item v-if="canForward" @click="openForward(rightClickEmail)">
+          <el-dropdown-item v-if="canForward" @click="openEmail(rightClickEmail, 'forward')">
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="iconoir:arrow-up-right" width="19" height="19"  />
@@ -261,7 +261,10 @@
 import {Icon} from "@iconify/vue";
 import {useMailActions} from '@/composables/useMailActions.js'
 import skeletonBlock from "@/components/email-scroll/skeleton/index.vue"
-import {computed, onActivated, reactive, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
+import {computed, onActivated, onDeactivated, reactive, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
+import {emailDetail} from '@/request/email.js'
+import {allEmailDetail} from '@/request/all-email.js'
+import {proxyEmailImages, sanitizeEmailHtml} from '@/utils/email-html.js'
 import FolderMenu from './folder-menu.vue'
 import {useEmailStore} from "@/store/email.js";
 import {useUiStore} from "@/store/ui.js";
@@ -335,11 +338,13 @@ const {t} = useI18n()
 const settingStore = useSettingStore()
 const uiStore = useUiStore();
 const emailStore = useEmailStore();
-const canReply = computed(() => ['email', 'folder', 'star'].includes(props.type))
+const canReply = computed(() => props.folderId >= 0 && ['email', 'folder', 'star'].includes(props.type))
 const canForward = computed(() => canReply.value || props.type === 'send')
 const canMove = computed(() => !(props.folderId < 0) && ['email', 'send', 'folder', 'star'].includes(props.type))
 const {changeMail, restoreMail, moveMessages, moving} = useMailActions()
 const loading = ref(false);
+const detailLoading = ref(false)
+let detailVersion = 0
 const followLoading = ref(false);
 const noLoading = ref(false);
 const emailList = reactive([])
@@ -421,7 +426,9 @@ onMounted(() => {
   }, 1000 * 60);
 })
 
+onDeactivated(cancelDetail)
 onUnmounted(() => {
+  cancelDetail()
   clearInterval(timer)
 })
 
@@ -548,16 +555,37 @@ useEventListener(window, 'wheel', () => {
   }
 })
 
-function openReply(email) {
-  const fullEmail = emailStore.detailMap[email.emailId]
-  if (!fullEmail) return
-  uiStore.writerRef.openReply(fullEmail)
+function cancelDetail() {
+  detailVersion++
+  detailLoading.value = false
 }
 
-function openForward(email) {
-  const fullEmail = emailStore.detailMap[email.emailId]
-  if (!fullEmail) return
-  uiStore.writerRef.openForward(fullEmail)
+async function openEmail(email, action) {
+  if (props.type === 'draft') return emit('jump', email)
+  if (detailLoading.value) return
+  const version = ++detailVersion
+  detailLoading.value = true
+  const request = props.type === 'all-email' ? allEmailDetail : emailDetail
+  let detail
+  try {
+    detail = await request(email.emailId)
+  } catch (error) {
+    if (version === detailVersion && error.code === 404) refreshList()
+    return
+  } finally {
+    if (version === detailVersion) detailLoading.value = false
+  }
+  if (version !== detailVersion || !emailList.includes(email)) return
+  if (detail.emailId !== email.emailId || detail.folderId !== email.folderId || detail.isDel !== email.isDel) {
+    refreshList()
+    return
+  }
+  if (detail.content) {
+    detail.content = proxyEmailImages(sanitizeEmailHtml(detail.content), detail.emailId)
+  }
+  if (action === 'reply') uiStore.writerRef.openReply(detail)
+  else if (action === 'forward') uiStore.writerRef.openForward(detail)
+  else emit('jump', detail)
 }
 
 function visibleChange(e) {
@@ -835,12 +863,13 @@ function jumpDetails(email) {
     return
   }
 
-  emit('jump', email)
+  openEmail(email)
 }
 
 
 function getEmailList(refresh = false) {
 
+  if (refresh) cancelDetail()
   if (reqLock) return Promise.resolve(false);
 
   let emailId = emailList.length > 0 ? emailList.at(-1).emailId : 0;
@@ -961,6 +990,7 @@ function refresh() {
 
 function refreshList() {
   if (reqLock) {
+    cancelDetail()
     refreshPending = true
     return
   }

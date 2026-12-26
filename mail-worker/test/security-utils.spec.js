@@ -5,6 +5,25 @@ import { validateSendEmailInput } from '../src/utils/email-input-utils';
 import { buildContentSecurityPolicy, createContentSecurityPolicyNonce } from '../src/security/content-security-policy';
 
 describe('security utilities', () => {
+	const message = { accountId: 1, receiveEmail: ['test@example.com'], subject: 'test', text: 'hello' };
+
+	it.each(['', 'new', 'forward'])('ignores legacy and stale reply ids for sendType "%s"', sendType => {
+		for (const emailId of [undefined, 0, '0', 17]) {
+			const payload = validateSendEmailInput({ ...message, sendType, emailId });
+			expect(payload.sendType).toBe('new');
+			expect(payload.emailId).toBeUndefined();
+		}
+	});
+
+	it('requires a positive integer id only for replies', () => {
+		const reply = emailId => validateSendEmailInput({ ...message, sendType: 'reply', emailId });
+		for (const id of [undefined, null, '', 0, -1, 1.5, true, [1], '1e2', '9007199254740992']) {
+			expect(() => reply(id)).toThrow('Invalid reply email id');
+		}
+		expect(reply('17')).toMatchObject({ sendType: 'reply', emailId: 17 });
+		expect(reply(17).emailId).toBe(17);
+	});
+
 	it('removes executable email markup and preserves safe content', () => {
 		const html = `<div style="color: #333; background:url(javascript:alert(1)); width: expression(alert(1))" onclick="alert(1)">
 			<script>alert(1)</script><svg onload="alert(1)"></svg>

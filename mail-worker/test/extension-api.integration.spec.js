@@ -1,5 +1,8 @@
-import { env, SELF } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { env, reset, SELF } from 'cloudflare:test';
+import { Buffer } from 'node:buffer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import webPush from 'web-push';
+import extensionPushService from '../src/service/extension-push-service';
 import saltHashUtils from '../src/utils/crypto-utils';
 import KvConst from '../src/const/kv-const';
 import { getWsUser, hasValidWsOrigin } from '../src/websocket/auth';
@@ -37,8 +40,19 @@ const api = async (path, options = {}) => {
 
 const rawApi = (path, options = {}) => SELF.fetch(`http://example.com/api${path}`, options);
 
-describe('Chrome extension API', () => {
-	beforeAll(async () => {
+async function browserHeaders(email) {
+	const login = await rawApi('/login', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json', Origin: 'http://example.com' },
+		body: JSON.stringify({ email, password: 'extension-test-password' })
+	});
+	expect(login.status).toBe(200);
+	return { Cookie: login.headers.get('set-cookie').split(';')[0], Origin: 'http://example.com' };
+}
+
+describe('Web and extension mail APIs', () => {
+	beforeEach(async () => {
+		await reset();
 		await applySql(extensionMigration);
 		await applySql(securityMigration);
 		await applySql(loginTurnstileMigration);
@@ -67,6 +81,126 @@ describe('Chrome extension API', () => {
 				type, status, unread, is_del
 			) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0)
 		`).bind('sender@example.net', 'Sender', account.account_id, user.user_id, 'Extension test', 'Hello from the integration test').run();
+	});
+
+	it('sends new mail, forwards and valid replies through the browser route only to local D1', async () => {
+		await env.db.prepare('UPDATE setting SET send = 0').run();
+		await env.kv.delete(KvConst.SETTING);
+		const headers = await browserHeaders('admin@example.com');
+		const { account_id: accountId, user_id: owner } = await env.db.prepare(`
+			INSERT INTO account(email, name, user_id, is_del)
+			SELECT email, 'Test', user_id, 0 FROM user WHERE email = 'admin@example.com'
+			RETURNING account_id, user_id`).first();
+		const send = (sendType, emailId) => api('/email/send', {
+			method: 'POST', headers,
+			body: JSON.stringify({ accountId, sendType, emailId, receiveEmail: ['extension@example.com'],
+				subject: 'Web send', text: 'local', content: '<p>local</p>', attachments: [] })
+		});
+		const original = await send('', 0);
+		expect(original).toMatchObject({ code: 200, data: [{ type: 1, userId: owner }] });
+		const id = original.data[0].emailId;
+		await env.db.prepare("UPDATE email SET message_id = 'local-message' WHERE email_id = ?").bind(id).run();
+		expect((await send('forward', 0)).code).toBe(200);
+		expect((await send('reply', id)).data[0].inReplyTo).toBe('local-message');
+		expect((await send('reply', 0)).code).toBe(400);
+		expect((await send('reply')).code).toBe(400);
+		const foreign = await env.db.prepare('SELECT email_id FROM email WHERE user_id != ? LIMIT 1').bind(owner).first();
+		expect((await send('reply', foreign.email_id)).code).not.toBe(200);
+		const saved = await env.db.prepare('SELECT count(*) AS total FROM email WHERE user_id = ? AND type = 1').bind(owner).first();
+		expect(saved.total).toBe(3);
+	});
+
+	it('pages 50 large trash previews and loads one sanitized message with its attachments on demand', async () => {
+		const headers = await browserHeaders('extension@example.com');
+		const account = await env.db.prepare("SELECT account_id, user_id FROM account WHERE email = 'extension@example.com'").first();
+		const html = `<p onclick="bad()">Preview</p><script>bad()</script><p>${'x'.repeat(20000)}end-marker</p>`;
+		await env.db.prepare(`WITH RECURSIVE rows(num) AS (SELECT 1 UNION ALL SELECT num + 1 FROM rows WHERE num < 51)
+			INSERT INTO email(account_id, user_id, is_del, subject, content, create_time)
+			SELECT ?, ?, 2, 'Trash ' || num, ?, '2026-01-01 00:00:00' FROM rows`)
+			.bind(account.account_id, account.user_id, html).run();
+		const path = '/email/list?folder=trash&size=50&full=0&allReceive=1';
+		const { list, total } = (await api(path, { headers })).data;
+		expect(total).toBe(51);
+		expect(list).toHaveLength(50);
+		for (const item of list) {
+			expect(item.listText).toMatch(/^Preview /);
+			expect(item.listText.length).toBeLessThanOrEqual(300);
+			expect(item).not.toHaveProperty('text');
+			expect(item).not.toHaveProperty('content');
+			expect(item).not.toHaveProperty('attList');
+		}
+		const last = list.at(-1);
+		const next = await api(`${path}&emailId=${last.emailId}&createTime=${encodeURIComponent(last.createTime)}`, { headers });
+		expect(next.data.list).toHaveLength(1);
+		expect(next.data.list[0].emailId).toBeLessThan(last.emailId);
+		const emailId = list[0].emailId;
+		await env.db.prepare(`INSERT INTO attachments(user_id, email_id, account_id, key, filename, mime_type, size, type)
+			VALUES (?, ?, ?, 'test/item', 'item.txt', 'text/plain', 4, 0)`).bind(account.user_id, emailId, account.account_id).run();
+		const detail = () => api(`/email/detail?emailId=${emailId}`, { headers });
+		const row = (await detail()).data;
+		expect(row.content).toContain('end-marker');
+		expect(row.content).not.toMatch(/onclick|script/i);
+		expect(row.attList).toMatchObject([{ filename: 'item.txt' }]);
+		expect(row.unread).toBe(0);
+		await env.db.prepare("UPDATE email SET folder_id = -1, code = '123', text = 'isolated' WHERE email_id = ?").bind(emailId).run();
+		expect((await detail()).data).toMatchObject({ text: 'isolated', content: '', code: '', attList: [] });
+		await env.db.prepare('UPDATE email SET is_del = 1 WHERE email_id = ?').bind(emailId).run();
+		expect((await detail()).code).toBe(404);
+	});
+
+	it('scopes details by session and keeps starred, admin and websocket catch-up lists brief', async () => {
+		const headers = await browserHeaders('extension@example.com');
+		const admin = await browserHeaders('admin@example.com');
+		const { email_id: emailId, account_id: accountId } = await env.db.prepare('SELECT email_id, account_id FROM email LIMIT 1').first();
+		const detail = `/email/detail?emailId=${emailId}`;
+		const allDetail = `/allEmail/detail?emailId=${emailId}`;
+		expect((await api(detail)).code).toBe(401);
+		expect((await api('/email/detail?emailId=0', { headers })).code).toBe(400);
+		expect((await api(`${detail}&adminView=true`, { headers: admin })).code).toBe(404);
+		expect((await api(allDetail, { headers })).code).toBe(403);
+		expect((await api(allDetail, { headers: admin })).data).toMatchObject({ emailId, userEmail: 'extension@example.com' });
+		await api('/star/add', { method: 'POST', headers, body: JSON.stringify({ emailId }) });
+		expect((await api(detail, { headers })).data).toMatchObject({ isStar: 1, attList: [], text: 'Hello from the integration test' });
+		for (const [path, session] of [
+			['/star/list?size=50', headers],
+			[`/email/list?accountId=${accountId}`, headers],
+			[`/email/latest?emailId=0&accountId=${accountId}`, headers],
+			['/allEmail/list?size=50', admin],
+			['/allEmail/latest?emailId=0', admin]
+		]) {
+			const { data } = await api(`${path}&full=0`, { headers: session });
+			const [row] = data.list ?? data;
+			expect(row).toMatchObject({ emailId, listText: 'Hello from the integration test' });
+			expect(row).not.toHaveProperty('content');
+			expect(row).not.toHaveProperty('text');
+			expect(row).not.toHaveProperty('attList');
+		}
+		await env.db.prepare('UPDATE account SET is_del = 1 WHERE account_id = ?').bind(accountId).run();
+		expect((await api(detail, { headers })).code).toBe(404);
+	});
+
+	it('delivers encrypted Web Push through Workers HTTPS and removes only expired subscriptions', async () => {
+		const vapid = webPush.generateVAPIDKeys();
+		const context = { env: { db: env.db, admin: env.admin, VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_KEY: vapid.privateKey } };
+		const device = { deviceId: 'push-test', userId: 7 };
+		await env.db.prepare(`INSERT INTO extension_device(device_id, user_id, refresh_token_hash, expires_time)
+			VALUES (?, ?, 'test', datetime('now', '+1 day'))`).bind(device.deviceId, device.userId).run();
+		for (const path of ['active', 'expired']) {
+			await extensionPushService.subscribe(context, device, {
+				endpoint: `https://push.example.test/${path}`,
+				keys: { p256dh: webPush.generateVAPIDKeys().publicKey, auth: Buffer.alloc(16, 1).toString('base64url') }
+			});
+		}
+		const errors = vi.spyOn(console, 'error');
+		try {
+			await extensionPushService.sendNewMail(context, { userId: device.userId, emailId: 42, accountId: 1 });
+			expect(errors).not.toHaveBeenCalled();
+			const subscriptions = await env.db.prepare('SELECT endpoint FROM extension_push_subscription WHERE device_id = ?')
+				.bind(device.deviceId).all();
+			expect(subscriptions.results).toEqual([{ endpoint: 'https://push.example.test/active' }]);
+		} finally {
+			errors.mockRestore();
+		}
 	});
 
 	it('creates, refreshes, uses and revokes a scoped device session', async () => {

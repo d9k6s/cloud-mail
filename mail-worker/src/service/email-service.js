@@ -77,7 +77,7 @@ const emailService = {
 			throw new BizError(t('emptyAccountId'));
 		}
 
-		if (isNaN(size) || (trash && size < 1)) {
+		if (!Number.isSafeInteger(size) || size < 1) {
 			size = 10;
 		}
 
@@ -1257,6 +1257,24 @@ const emailService = {
 			.get();
 	},
 
+	async detail(c, id, { userId, adminView = false }) {
+		const emailId = Number(id);
+		if (!Number.isSafeInteger(emailId) || emailId < 1) throw new BizError('Invalid email id', 400);
+		const filter = and(eq(email.emailId, emailId), ne(email.status, emailConst.status.SAVING));
+		const row = adminView
+			? await orm(c).select({ ...emailListColumns, userEmail: user.email }).from(email)
+				.leftJoin(user, eq(email.userId, user.userId)).where(filter).get()
+			: await orm(c).select({ ...emailListColumns, starId: star.starId }).from(email)
+				.innerJoin(account, eq(account.accountId, email.accountId))
+				.leftJoin(star, and(eq(star.emailId, email.emailId), eq(star.userId, userId)))
+				.where(and(filter, eq(email.userId, userId), eq(account.userId, userId),
+					eq(account.isDel, isDel.NORMAL), inArray(email.isDel, [isDel.NORMAL, emailConst.TRASH]))).get();
+		if (!row) throw new BizError('Email not found', 404);
+		if (!adminView) row.isStar = row.starId != null ? 1 : 0;
+		await this.emailAddAtt(c, [row]);
+		return row;
+	},
+
 	async latest(c, params, userId) {
 		let { emailId, accountId, allReceive } = params;
 		allReceive = Number(allReceive);
@@ -1266,7 +1284,8 @@ const emailService = {
 			allReceive = accountRow.allReceive;
 		}
 
-		const list = await orm(c).select({ ...emailListColumns }).from(email)
+		const brief = Number(params.full) === 0;
+		const list = await orm(c).select(brief ? emailBriefColumns : emailListColumns).from(email)
 			.innerJoin(
 				account,
 				eq(account.accountId, email.accountId)
@@ -1284,6 +1303,7 @@ const emailService = {
 			.orderBy(desc(email.emailId))
 			.limit(50);
 
+		if (brief) return this.applyListText(list);
 		await this.emailAddAtt(c, list);
 		for (const item of list) {
 			item.listText = this.toListText(item);
@@ -1343,7 +1363,7 @@ const emailService = {
 			type = 'receive';
 		}
 
-		if (isNaN(size)) {
+		if (!Number.isSafeInteger(size) || size < 1) {
 			size = 10;
 		}
 
@@ -1417,7 +1437,9 @@ const emailService = {
 
 		const { emailId } = params;
 
-		let list = await orm(c).select({ ...emailListColumns, userEmail: user.email }).from(email)
+		const brief = Number(params.full) === 0;
+		const columns = brief ? emailBriefColumns : emailListColumns;
+		const list = await orm(c).select({ ...columns, userEmail: user.email }).from(email)
 			.leftJoin(user, eq(email.userId, user.userId))
 			.where(
 				and(
@@ -1428,6 +1450,7 @@ const emailService = {
 			.orderBy(desc(email.emailId))
 			.limit(50);
 
+		if (brief) return this.applyListText(list);
 		await this.emailAddAtt(c, list);
 		for (const item of list) {
 			item.listText = this.toListText(item);

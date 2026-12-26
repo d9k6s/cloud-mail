@@ -22,6 +22,13 @@
 - **個人貝氏學習**：每次以收件使用者最近 100 封未刪除、已人工標記的收件計算，不跨使用者共享。使用主旨前 160、純文字前 384 字元，英文單詞與中文雙字詞，不另存訓練內文。正常與對應類別各至少 10 封，且至少三項有支持的特徵及足夠似然比才加 20 分；不扣抵既有風險。更正、撤銷或移入回收站會影響下一次計算。學習失敗仍用其他分數。
 - **Workers AI**：只對尚未達標且距門檻 15 分內的郵件做一次複核。送至 Cloudflare 的文字截取前 768 字元，嘗試遮蓋網址、信箱及連續長數字，**並非匿名化**。可能包含敏感資料；不送附件。全站每天 UTC 最多保留 100 次複核額度，失敗也計數；輸出上限 16 tokens，等待上限 2 秒，逾時不代表取消計費。模型只能為原有至少 10 分的同類風險加 15 分。缺少 binding、額度用盡、格式錯誤或逾時均回退規則。既有 AI 驗證碼功能不受此額度管控。
 
+## 網頁寄信、讀信與推播升級
+
+- 同一批次更新 Worker 與 Web；若分開部署，先更新 Worker，再發佈 Web。新版網頁會呼叫 `/api/email/detail` 或具 `all-email:query` 權限的 `/api/allEmail/detail`。舊網頁仍可能請求 `full=1`，需重新載入新版網頁才會停止整批預載。
+- 清單與 WebSocket 補拉使用 `full=0`。摘要最多 300 字元，缺少可用純文字時只從 HTML 前 8192 字元擷取，開頭樣式過長可能導致空白摘要。開信、右鍵回覆或轉寄才取單封內容；隔離信仍只顯示純文字。
+- 五份 `mail-worker/wrangler*.toml` 均保留 `nodejs_compat` 並啟用 `enable_nodejs_http_modules`，讓 `web-push` 能呼叫 HTTPS。自訂部署設定也需同步。WebSocket 與定時同步仍保留。
+- 上線後用測試帳號分別驗證新信、轉寄和回覆，僅回覆應帶原信 `emailId`。遇到寄件結果不明，先核對寄件備份和寄信服務商紀錄再重試。另確認瀏覽器實際收到推播，並在 Workers Observability 比較回收站相同分頁的 CPU 時間與錯誤率；本機模擬不能取代這些檢查。
+
 ## 本機檢查
 
 在 `mail-worker` 執行 `pnpm exec vitest run --config vitest-extension.config.js` 及 `pnpm exec vitest run --config vitest-extension.integration.config.js`。在 `mail-extension` 執行 `node scripts/validate.mjs`、`node --test`，在 `mail-vue` 執行 `pnpm build`（確認輸出目錄可清空）。合成案例與模擬 AI 不代表真實準確率或線上容量。上線前另驗證正式環境配額、排程、收件端顯示與誤判復原。

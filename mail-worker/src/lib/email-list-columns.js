@@ -2,11 +2,12 @@ import { getTableColumns, sql } from 'drizzle-orm';
 import email from '../entity/email';
 
 export const EMAIL_LIST_TEXT_LEN = 300;
+const HTML_PREVIEW_LIMIT = 8192;
 
 /** 去掉换行/回车/制表符，并压缩连续空格、标签间空白 */
 function sqlStripWhitespace(column) {
 	return sql`trim(replace(replace(replace(replace(replace(replace(
-		coalesce(${column}, ''),
+		substr(coalesce(${column}, ''), 1, ${HTML_PREVIEW_LIMIT}),
 		char(13), ''),
 		char(10), ''),
 		char(9), ' '),
@@ -37,6 +38,6 @@ export const emailBriefColumns = {
 	unread: email.unread,
 	createTime: email.createTime,
 	isDel: email.isDel,
-	content: sql`CASE WHEN trim(coalesce(${email.text}, '')) != '' THEN NULL ELSE ${sqlStripWhitespace(email.content)} END`.as('content'),
+	content: sql`CASE WHEN trim(substr(coalesce(${email.text}, ''), 1, ${EMAIL_LIST_TEXT_LEN})) != '' THEN NULL ELSE ${sqlStripWhitespace(email.content)} END`.as('content'),
 	text: sql`substr(coalesce(${email.text}, ''), 1, ${EMAIL_LIST_TEXT_LEN})`.as('text'),
 };

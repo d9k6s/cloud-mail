@@ -1,7 +1,11 @@
 import http from '@/axios/index.js';
 
 export function allEmailList(params) {
-    return http.get('/allEmail/list', {params: {...params}})
+    return http.get('/allEmail/list', {params: {...params, full: 0}})
+}
+
+export function allEmailDetail(emailId) {
+    return http.get('/allEmail/detail', {params: {emailId}})
 }
 
 export function allEmailDelete(emailIds) {
@@ -13,5 +17,5 @@ export function allEmailBatchDelete(params) {
 }
 
 export function allEmailLatest(emailId) {
-    return http.get('/allEmail/latest', {params: {emailId}, noMsg: true, timeout: 35 * 1000})
+    return http.get('/allEmail/latest', {params: {emailId, full: 0}, noMsg: true, timeout: 35 * 1000})
 }

@@ -234,7 +234,7 @@ const form = reactive({
   sendType: '',
   manyType: 'together',
   text: '',
-  emailId: 0,
+  emailId: undefined,
   attachments: [],
   draftId: null,
 })
@@ -597,7 +597,7 @@ function resetForm() {
   form.manyType = 'together'
   form.attachments = []
   form.sendType = ''
-  form.emailId = 0
+  form.emailId = undefined
   form.draftId = null
   backReply.content = ''
   backReply.subject = ''

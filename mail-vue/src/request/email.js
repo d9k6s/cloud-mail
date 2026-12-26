@@ -3,7 +3,11 @@ import http from '@/axios/index.js';
 // 回收站翻页时同时传入上一页末条的 emailId 和 createTime。
 export function emailList(params, searchParams = {}) {
     const {type: searchType, text, startDate, endDate} = searchParams
-    return http.get('/email/list', {params: {...params, searchType, text, startDate, endDate}})
+    return http.get('/email/list', {params: {...params, full: 0, searchType, text, startDate, endDate}})
+}
+
+export function emailDetail(emailId) {
+    return http.get('/email/detail', {params: {emailId}})
 }
 
 // 普通列表的删除操作只将邮件移入回收站。
@@ -22,7 +26,7 @@ export function emailRestore(emailIds) {
 }
 
 export function emailLatest(emailId, accountId, allReceive) {
-    return http.get('/email/latest', {params: {emailId, accountId, allReceive}, noMsg: true, timeout: 35 * 1000})
+    return http.get('/email/latest', {params: {emailId, accountId, allReceive, full: 0}, noMsg: true, timeout: 35 * 1000})
 }
 
 export function emailMove(emailIds, folderId) {
@@ -34,7 +38,9 @@ export function emailRead(emailIds, unread) {
 }
 
 export function emailSend(form,progress) {
-    return http.post('/email/send', form,{
+    const payload = {...form}
+    if (payload.sendType !== 'reply') delete payload.emailId
+    return http.post('/email/send', payload, {
         onUploadProgress: (e) => {
             progress(e)
         },

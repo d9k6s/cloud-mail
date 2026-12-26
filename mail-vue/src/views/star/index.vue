@@ -33,17 +33,17 @@ const search = emailStore.mailboxSearch('star')
 watch(() => search.searchParams, () => scroll.value.refreshList())
 
 function jumpContent(email) {
-  emailStore.contentData.email = emailStore.toContentEmail(email)
+  emailStore.contentData.email = email
   emailStore.contentData.delType = 'logic'
   emailStore.contentData.showUnread = true
   emailStore.contentData.showStar = true
-  emailStore.contentData.showReply = true
+  emailStore.contentData.showReply = email.folderId >= 0
   router.push({name: 'content', params: {mailbox: 'starred'}})
 }
 
 function getEmailList(emailId, size) {
   const params = search.searchParams
-  return emailStore.fetchList(full => starList(emailId, size, full, params))
+  return starList(emailId, size, params)
 }
 
 function cancelStar(email) {

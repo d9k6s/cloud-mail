@@ -39,15 +39,15 @@ onBeforeUnmount(() => {
 function getEmailList(emailId, size) {
   const params = {folderId: props.folderId, emailId, size}
   const filters = search.searchParams
-  return emailStore.fetchList(full => emailList({...params, full}, filters))
+  return emailList(params, filters)
 }
 
 function jumpContent(email) {
   emailStore.contentData = {
-    email: emailStore.toContentEmail(email),
+    email,
     delType: 'logic',
     showStar: props.folderId > 0,
-    showReply: props.folderId > 0,
+    showReply: email.folderId > 0,
     showUnread: true
   }
   router.push({name: 'content', params: {mailbox: 'folder'}})
