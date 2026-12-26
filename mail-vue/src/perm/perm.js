@@ -58,6 +58,15 @@ const routers = {
         }
     }],
     'setting:query': [{
+        path: '/mail-settings',
+        name: 'mail-setting',
+        component: () => import('@/views/mail-setting/index.vue'),
+        meta: {
+            title: 'mailSettings',
+            name: 'mail-setting',
+            menu: true
+        }
+    }, {
         path: '/system-settings',
         name: 'sys-setting',
         component: () => import('@/views/sys-setting/index.vue'),

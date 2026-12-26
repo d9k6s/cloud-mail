@@ -24,6 +24,12 @@
 
 ---
 
+**部署密钥与运行记录**
+
+- `JWT_SECRET` 必须存为 Actions **Secret**，不再读取同名 Variable。若以前使用 Variable，请先将原值迁移到 Secret。工作流在 D1 迁移前检查配置，部署时通过 `--secrets-file` 一并写入 Worker 的 `jwt_secret`，不再放进 `[vars]`。不要把密钥写进仓库或日志。
+- 修改工作流不会清除历史日志。如果旧日志曾暴露密钥，限制日志访问并安排轮换；更换签名密钥会使旧登录令牌失效。
+- 部署成功后，独立清理任务使用 `GITHUB_TOKEN` 的 `actions: write`，只删除本部署工作流中创建超过 24 小时且已结束的旧运行。若组织策略禁止写入，请检查 Actions 权限。清理失败会单独显示，不会回滚部署。
+
 **获取 Cloudflare API 令牌**
 
 1. 访问 [Cloudflare Dashboard](https://dash.cloudflare.com/profile/api-tokens)

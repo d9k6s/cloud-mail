@@ -53,7 +53,6 @@ analysis_cache = "${ANALYSIS_CACHE}"
 #orm_log = false
 domain = "${DOMAIN}"
 admin = "${ADMIN}"
-jwt_secret = "${JWT_SECRET}"
 VAPID_PUBLIC_KEY = "${VAPID_PUBLIC_KEY}"
 VAPID_SUBJECT = "${VAPID_SUBJECT}"
 project_link = "${PROJECT_LINK}"
